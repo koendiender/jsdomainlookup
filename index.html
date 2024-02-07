@@ -8,13 +8,22 @@
             td {
                 min-width: 100px;
             }
+            #dns {
+                float : left;
+                width : 60%;
+            }
+            #whois {
+                float : right;
+                width : 40%'
+            }
 		</style>
 	</head>
 	<body>
 		<label for="domain">Domeinnaam: </label>
 		<input type="text" name="domain" id="domain" value="" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
 		<button type="submit" id="button" onclick="lookup()">Submit</button><br>
-        <table id="output"></table>
+        <table id="dns"></table>
+        <pre id="whois"></pre>
         <script>
             async function lookup() {
                 document.getElementById("domain").value = document.getElementById("domain").value.replaceAll("https", "");
@@ -23,8 +32,10 @@
                 document.getElementById("domain").value = document.getElementById("domain").value.replaceAll("/", "");
                 const domain = document.getElementById("domain").value;
                 window.history.pushState({}, domain, `/${domain}`);
-                const output = await fetch(`/api/lookup?domain=${domain}`);
-                document.getElementById("output").innerHTML = await output.text();
+                const dns = await fetch(`/api/dns?domain=${domain}`);
+                document.getElementById("dns").innerHTML = await dns.text();
+                const whois = await fetch(`/api/whois?domain=${domain}`);
+                document.getElementById("whois").innerHTML = await whois.text();
             }
 
             // Get the input field

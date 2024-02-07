@@ -1,5 +1,7 @@
 const { app } = require('@azure/functions');
 
+var whois = require('whois')
+
 const fetchInit = {
   headers: {
     "Accept": "application/dns-json"
@@ -90,8 +92,8 @@ function formatText(input) {
   return output
 }
 
-app.http('lookup', {
-  methods: ['GET', 'POST'],
+app.http('dns', {
+  methods: ['GET'],
   authLevel: 'anonymous',
   handler: async (request, context) => {
     let responseText = ""
@@ -153,5 +155,23 @@ app.http('lookup', {
     responseText += `${formatText(result)}`
 
     return new Response(responseText)
+  }
+});
+
+app.http('whois', {
+  methods: ['GET'],
+  authLevel: 'anonymous',
+  handler: async (request, context) => {
+
+    const { searchParams } = new URL(request.url)
+    const domain = searchParams.get('domain')
+
+    const whoisResponse = whois.lookup(domain, function(err, data) {
+      console.log(data)
+      return data
+    })
+    
+    return new Response(whoisResponse)
+
   }
 });
