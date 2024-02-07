@@ -24,7 +24,6 @@
                 const domain = document.getElementById("domain").value;
                 window.history.pushState({}, domain, `/${domain}`);
                 const output = await fetch(`/api/lookup?domain=${domain}`);
-                console.log(output);
                 document.getElementById("output").innerHTML = await output.text();
             }
 
