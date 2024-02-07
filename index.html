@@ -1,0 +1,48 @@
+<html>
+	<head>
+		<title>Koens Domain Tool</title>
+		<style>
+			tr {
+				height: 20;
+			}
+		</style>
+	</head>
+	<body>
+		<label for="domain">Domeinnaam: </label>
+		<input type="text" name="domain" id="domain" value="" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+		<button type="submit" id="button" onclick="lookup()">Submit</button><br>
+        <table id="output"></table>
+        <script>
+            async function lookup() {
+                document.getElementById("domain").value = document.getElementById("domain").value.replaceAll("https", "");
+                document.getElementById("domain").value = document.getElementById("domain").value.replaceAll("http", "");
+                document.getElementById("domain").value = document.getElementById("domain").value.replaceAll(":", "");
+                document.getElementById("domain").value = document.getElementById("domain").value.replaceAll("/", "");
+                const domain = document.getElementById("domain").value;
+                window.history.pushState({}, domain, `/${domain}`);
+                const output = await fetch(`/lookup?domain=${domain}`);
+                console.log(output);
+                document.getElementById("output").innerHTML = await output.text();
+            }
+
+            // Get the input field
+            var input = document.getElementById("domain");
+
+            // Execute a function when the user presses a key on the keyboard
+            input.addEventListener("keypress", function(event) {
+            // If the user presses the "Enter" key on the keyboard
+            if (event.key === "Enter") {
+                // Cancel the default action, if needed
+                event.preventDefault();
+                // Trigger the button element with a click
+                document.getElementById("button").click();
+            }
+            });
+
+            if (window.location.pathname != "/") {
+                document.getElementById("domain").value = window.location.pathname;
+                lookup();
+            }
+        </script>
+	</body>
+</html>
