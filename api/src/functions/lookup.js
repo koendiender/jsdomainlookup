@@ -54,10 +54,8 @@ async function getPTR(input) {
           domain += `${char}.`
         }
         domain += `ip6.arpa`
-        //console.log(domain)
         let response = await fetch(`https://cloudflare-dns.com/dns-query?name=${domain}&type=PTR`, fetchInit)
         let result = await response.json()
-        console.log(result)
         answer.ptr = result.Answer[0].data
       }
     }
