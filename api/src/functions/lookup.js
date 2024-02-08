@@ -1,6 +1,5 @@
 const { app } = require('@azure/functions');
-
-var whois = require('whois')
+const whois = require('freewhois');
 
 const fetchInit = {
   headers: {
@@ -167,15 +166,20 @@ app.http('whois', {
   authLevel: 'anonymous',
   handler: async (request, context) => {
 
+    const whoiser = require('whoiser')
+
     const { searchParams } = new URL(request.url)
     const domain = searchParams.get('domain')
 
-    const whoisResponse = whois.lookup(domain, function(err, data) {
-      console.log(data)
-      return data
-    })
-    
-    return new Response(whoisResponse)
+    const whoisResponse = await whoiser(domain, {raw: true})
+
+    let responseText = ""
+
+    for (const part in whoisResponse) {
+      responseText += whoisResponse[part].__raw
+    }
+
+    return new Response(responseText)
 
   }
 });
