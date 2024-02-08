@@ -37,7 +37,9 @@ async function getPTR(input) {
         const domain = `${ipArray[3]}.${ipArray[2]}.${ipArray[1]}.${ipArray[0]}.in-addr.arpa`
         let response = await fetch(`https://cloudflare-dns.com/dns-query?name=${domain}&type=PTR`, fetchInit)
         let result = await response.json()
-        answer.ptr = result.Answer[0].data
+        if (result.Answer !== undefined) {
+          answer.ptr = result.Answer[0].data
+        }
       } else if (answer.type == 28) {
         let ipArray = answer.data.split(":")
         if (ipArray.indexOf("") > -1) {
@@ -58,7 +60,9 @@ async function getPTR(input) {
         domain += `ip6.arpa`
         let response = await fetch(`https://cloudflare-dns.com/dns-query?name=${domain}&type=PTR`, fetchInit)
         let result = await response.json()
-        answer.ptr = result.Answer[0].data
+        if (result.Answer !== undefined) {
+          answer.ptr = result.Answer[0].data
+        }
       }
     }
   }
