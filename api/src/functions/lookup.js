@@ -40,16 +40,16 @@ async function getPTR(input) {
         answer.ptr = result.Answer[0].data
       } else if (answer.type == 28) {
         let ipArray = answer.data.split(":")
-        ipArray.forEach(function (part, index) {
-          this[index] = this[index].padStart(4, "0")
-        }, ipArray)
-        if (ipArray.indexOf("0000") > -1) {
+        if (ipArray.indexOf("") > -1) {
           let index = ipArray.indexOf("0000")
           while (ipArray.length < 8) {
             ipArray.splice(index, 0, "0000")
           }
 
         }
+        ipArray.forEach(function (part, index) {
+          this[index] = this[index].padStart(4, "0")
+        }, ipArray)
         ipArray = ipArray.join("").split("").reverse()
         let domain = ""
         for (char of ipArray) {
