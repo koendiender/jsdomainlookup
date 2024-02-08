@@ -1,5 +1,4 @@
 const { app } = require('@azure/functions');
-const whois = require('freewhois');
 
 const fetchInit = {
   headers: {
