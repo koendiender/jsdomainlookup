@@ -30,6 +30,7 @@
                 document.getElementById("domain").value = document.getElementById("domain").value.replaceAll("http", "");
                 document.getElementById("domain").value = document.getElementById("domain").value.replaceAll(":", "");
                 document.getElementById("domain").value = document.getElementById("domain").value.replaceAll("/", "");
+                document.getElementById("domain").value = document.getElementById("domain").value.replaceAll("www.", "");
                 const domain = document.getElementById("domain").value;
                 window.history.pushState({}, domain, `/${domain}`);
                 const dns = await fetch(`/api/dns?domain=${domain}`);
