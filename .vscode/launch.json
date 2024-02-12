@@ -2,6 +2,15 @@
   "version": "0.2.0",
   "configurations": [
     {
+      "name": "SWA: Run app (swa-cli.config.json)",
+      "request": "launch",
+      "type": "chrome",
+      "url": "http://localhost:4280",
+      "preLaunchTask": "swa: start app",
+      "webRoot": "${workspaceFolder}/",
+      "timeout": 30000
+    },
+    {
       "name": "Attach to Node Functions",
       "type": "node",
       "request": "attach",
