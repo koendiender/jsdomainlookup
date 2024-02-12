@@ -1,0 +1,11 @@
+{
+	"image": "mcr.microsoft.com/devcontainers/javascript-node:0-18-bullseye",
+	"postCreateCommand": "npm install -g @azure/static-web-apps-cli@latest && npm i -g azure-functions-core-tools@3 --unsafe-perm true && npm install -g azure-functions-core-tools@4",
+	"customizations": {
+		// Configure properties specific to VS Code.
+		"vscode": {
+		  // Add the IDs of extensions you want installed when the container is created.
+		  "extensions": ["ms-azuretools.vscode-azurefunctions", "ms-azuretools.vscode-azurestaticwebapps"]
+		}
+	  }
+}
