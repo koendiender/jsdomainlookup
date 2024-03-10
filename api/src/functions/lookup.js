@@ -72,11 +72,11 @@ function convertTTL(seconds) {
     case seconds < 60:
       return `${seconds} sec`
     case seconds < 3600:
-      return `${seconds / 60} min`
+      return `${Math.round((seconds / 60) * 10) / 10} min`
     case seconds < 86400:
-      return `${seconds / 60 / 60} h`
+      return `${Math.round((seconds / 60 / 60) * 10) / 10} h`
     default:
-      return `${seconds / 60 / 60 / 24} d`
+      return `${Math.round((seconds / 60 / 60 / 24) * 10) / 10} d`
   }
 }
 
