@@ -11,7 +11,7 @@
   },
   "dependencies": {
     "@azure/functions": "^4.0.0",
-    "whoiser": "^1.17.2"
+    "whoiser": "^1.17.3"
   },
   "main": "src/functions/*.js"
 }
