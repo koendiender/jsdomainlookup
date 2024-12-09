@@ -21,11 +21,13 @@
 	<body>
 		<label for="domain">Domeinnaam: </label>
 		<input type="text" name="domain" id="domain" value="" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
-		<button type="submit" id="button" onclick="lookup()">Zoek op</button><br>
+		<button type="submit" id="button" onclick="lookup()">Zoek op</button>
+		<div id="loadingText" hidden>Loading...</div><br>
         <table id="dns"></table>
         <pre id="whois"></pre>
         <script>
             async function lookup() {
+		document.getElementById("loadingText").hidden = false;
                 document.getElementById("domain").value = document.getElementById("domain").value.replaceAll("https", "");
                 document.getElementById("domain").value = document.getElementById("domain").value.replaceAll("http", "");
                 document.getElementById("domain").value = document.getElementById("domain").value.replaceAll(":", "");
@@ -37,6 +39,7 @@
                 document.getElementById("dns").innerHTML = await dns.text();
                 const whois = await fetch(`/api/whois?domain=${domain}`);
                 document.getElementById("whois").innerHTML = await whois.text();
+		document.getElementById("loadingText").hidden = true;
             }
 
             // Get the input field
