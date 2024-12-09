@@ -27,7 +27,7 @@
         <pre id="whois"></pre>
         <script>
             async function lookup() {
-		document.getElementById("loadingText).hidden = false;
+		document.getElementById("loadingText").hidden = false;
                 document.getElementById("domain").value = document.getElementById("domain").value.replaceAll("https", "");
                 document.getElementById("domain").value = document.getElementById("domain").value.replaceAll("http", "");
                 document.getElementById("domain").value = document.getElementById("domain").value.replaceAll(":", "");
@@ -39,7 +39,7 @@
                 document.getElementById("dns").innerHTML = await dns.text();
                 const whois = await fetch(`/api/whois?domain=${domain}`);
                 document.getElementById("whois").innerHTML = await whois.text();
-		document.getElementById("loadingText).hidden = true;
+		document.getElementById("loadingText").hidden = true;
             }
 
             // Get the input field
