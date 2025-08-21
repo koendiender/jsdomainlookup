@@ -1,31 +1,293 @@
-<html>
+<!DOCTYPE html>
+<html lang="nl">
 	<head>
+		<meta charset="UTF-8">
+		<meta name="viewport" content="width=device-width, initial-scale=1.0">
 		<title>Koens Domain Tool</title>
 		<style>
-			tr {
-				height: 20;
+			* {
+				box-sizing: border-box;
 			}
-            td {
-                min-width: 100px;
-            }
-            #dns {
-                float : left;
-                width : 60%;
-            }
-            #whois {
-                float : right;
-                width : 40%;
-            }
+			
+			body {
+				font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+				line-height: 1.6;
+				margin: 0;
+				padding: 20px;
+				background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+				min-height: 100vh;
+				color: #333;
+			}
+
+			.container {
+				max-width: 1200px;
+				margin: 0 auto;
+			}
+
+			.header {
+				text-align: center;
+				margin-bottom: 40px;
+			}
+
+			.header h1 {
+				color: white;
+				font-size: 2.5em;
+				margin: 0 0 10px 0;
+				text-shadow: 0 2px 4px rgba(0,0,0,0.3);
+			}
+
+			.header p {
+				color: rgba(255,255,255,0.9);
+				font-size: 1.1em;
+				margin: 0;
+			}
+
+			.search-card {
+				background: white;
+				border-radius: 12px;
+				padding: 30px;
+				box-shadow: 0 8px 32px rgba(0,0,0,0.1);
+				margin-bottom: 30px;
+			}
+
+			.search-form {
+				display: flex;
+				gap: 15px;
+				align-items: flex-end;
+				flex-wrap: wrap;
+			}
+
+			.input-group {
+				flex: 1;
+				min-width: 250px;
+			}
+
+			.input-group label {
+				display: block;
+				margin-bottom: 8px;
+				font-weight: 600;
+				color: #555;
+				font-size: 0.95em;
+			}
+
+			.input-group input {
+				width: 100%;
+				padding: 12px 16px;
+				border: 2px solid #e1e5e9;
+				border-radius: 8px;
+				font-size: 16px;
+				transition: all 0.3s ease;
+				background: white;
+			}
+
+			.input-group input:focus {
+				outline: none;
+				border-color: #667eea;
+				box-shadow: 0 0 0 3px rgba(102, 126, 234, 0.1);
+			}
+
+			.search-button {
+				padding: 12px 24px;
+				background: #667eea;
+				color: white;
+				border: none;
+				border-radius: 8px;
+				font-size: 16px;
+				font-weight: 600;
+				cursor: pointer;
+				transition: all 0.3s ease;
+				white-space: nowrap;
+			}
+
+			.search-button:hover {
+				background: #5a6fd8;
+				transform: translateY(-1px);
+				box-shadow: 0 4px 12px rgba(102, 126, 234, 0.3);
+			}
+
+			.search-button:active {
+				transform: translateY(0);
+			}
+
+			.loading {
+				display: flex;
+				align-items: center;
+				justify-content: center;
+				gap: 10px;
+				padding: 20px;
+				color: #667eea;
+				font-weight: 500;
+			}
+
+			.loading::before {
+				content: '';
+				width: 20px;
+				height: 20px;
+				border: 2px solid #e1e5e9;
+				border-top: 2px solid #667eea;
+				border-radius: 50%;
+				animation: spin 1s linear infinite;
+			}
+
+			@keyframes spin {
+				0% { transform: rotate(0deg); }
+				100% { transform: rotate(360deg); }
+			}
+
+			.results-container {
+				display: grid;
+				grid-template-columns: 1fr 1fr;
+				gap: 30px;
+			}
+
+			@media (max-width: 768px) {
+				.results-container {
+					grid-template-columns: 1fr;
+				}
+				
+				.search-form {
+					flex-direction: column;
+					align-items: stretch;
+				}
+				
+				.input-group {
+					min-width: auto;
+				}
+			}
+
+			.result-card {
+				background: white;
+				border-radius: 12px;
+				padding: 25px;
+				box-shadow: 0 4px 16px rgba(0,0,0,0.1);
+			}
+
+			.result-card h2 {
+				margin: 0 0 20px 0;
+				color: #333;
+				font-size: 1.4em;
+				padding-bottom: 10px;
+				border-bottom: 2px solid #f0f0f0;
+			}
+
+			.dns-table {
+				width: 100%;
+				border-collapse: collapse;
+				font-size: 0.9em;
+			}
+
+			.dns-table thead {
+				background: #f8f9fa;
+			}
+
+			.dns-table th,
+			.dns-table td {
+				padding: 12px 8px;
+				text-align: left;
+				border-bottom: 1px solid #e9ecef;
+			}
+
+			.dns-table th {
+				font-weight: 600;
+				color: #555;
+				font-size: 0.85em;
+				text-transform: uppercase;
+				letter-spacing: 0.5px;
+			}
+
+			.dns-table tbody tr:hover {
+				background: #f8f9fa;
+			}
+
+			.dns-table .hostname-row {
+				background: #667eea;
+				color: white;
+				font-weight: 600;
+			}
+
+			.dns-table .hostname-row:hover {
+				background: #5a6fd8;
+			}
+
+			.dns-table .spacing-row {
+				height: 10px;
+				border: none;
+			}
+
+			.dns-table .spacing-row td {
+				border: none;
+				padding: 5px;
+			}
+
+			.whois-content {
+				background: #f8f9fa;
+				border-radius: 6px;
+				padding: 15px;
+				font-family: 'Courier New', monospace;
+				font-size: 0.85em;
+				line-height: 1.4;
+				white-space: pre-wrap;
+				max-height: 400px;
+				overflow-y: auto;
+				border: 1px solid #e9ecef;
+			}
+
+			.error-message {
+				color: #dc3545;
+				text-align: center;
+				padding: 20px;
+				background: #f8d7da;
+				border-radius: 6px;
+				border: 1px solid #f5c6cb;
+			}
+
+			.hidden {
+				display: none !important;
+			}
 		</style>
 	</head>
 	<body>
-		<label for="domain">Domeinnaam: </label>
-		<input type="text" name="domain" id="domain" value="" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
-		<button type="submit" id="button" onclick="lookup()">Zoek op</button>
-		<div id="loadingText" hidden>Loading...</div><br>
-        <table id="dns"></table>
-        <pre id="whois"></pre>
-        <script>
+		<div class="container">
+			<div class="header">
+				<h1>Domain Lookup Tool</h1>
+				<p>Voer een domeinnaam in om DNS en WHOIS informatie op te zoeken</p>
+			</div>
+			
+			<div class="search-card">
+				<div class="search-form">
+					<div class="input-group">
+						<label for="domain">Domeinnaam</label>
+						<input type="text" name="domain" id="domain" value="" 
+							   placeholder="bijv. google.com" 
+							   autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+					</div>
+					<button type="submit" id="button" class="search-button" onclick="lookup()">Zoek op</button>
+				</div>
+				<div id="loadingText" class="loading hidden">Gegevens worden opgehaald...</div>
+			</div>
+
+			<div class="results-container">
+				<div class="result-card">
+					<h2>DNS Records</h2>
+					<table class="dns-table" id="dns">
+						<thead>
+							<tr>
+								<th>Type</th>
+								<th>TTL</th>
+								<th>Waarde</th>
+							</tr>
+						</thead>
+						<tbody></tbody>
+					</table>
+				</div>
+				
+				<div class="result-card">
+					<h2>WHOIS Informatie</h2>
+					<div class="whois-content" id="whois">Voer een domeinnaam in en klik op 'Zoek op' om WHOIS informatie te bekijken.</div>
+				</div>
+			</div>
+		</div>
+		<script>
             function createTableFromDnsData(dnsData) {
                 let html = "";
                 let lastGroupType = null;
@@ -36,11 +298,11 @@
                     
                     // Add spacing when transitioning between different groups
                     if (lastGroupType !== null && lastGroupType !== currentGroupType) {
-                        html += `<tr></tr>`;
+                        html += `<tr class="spacing-row"><td colspan="3"></td></tr>`;
                     }
                     
                     if (record.type === "hostname") {
-                        html += `<tr><td>${record.name}</td></tr>`;
+                        html += `<tr class="hostname-row"><td colspan="3">${record.name}</td></tr>`;
                     } else {
                         html += `<tr><td>${record.type}</td><td>${record.ttl}</td><td>${record.data}</td></tr>`;
                     }
@@ -86,7 +348,7 @@
             }
 
             async function lookup() {
-		document.getElementById("loadingText").hidden = false;
+                document.getElementById("loadingText").classList.remove("hidden");
                 document.getElementById("domain").value = document.getElementById("domain").value.replaceAll("https", "");
                 document.getElementById("domain").value = document.getElementById("domain").value.replaceAll("http", "");
                 document.getElementById("domain").value = document.getElementById("domain").value.replaceAll(":", "");
@@ -98,16 +360,17 @@
                 try {
                     const dnsResponse = await fetch(`/api/dns?domain=${domain}`);
                     const dnsData = await dnsResponse.json();
-                    document.getElementById("dns").innerHTML = createTableFromDnsData(dnsData);
+                    document.querySelector("#dns tbody").innerHTML = createTableFromDnsData(dnsData);
                     
                     const whois = await fetch(`/api/whois?domain=${domain}`);
                     document.getElementById("whois").innerHTML = await whois.text();
                 } catch (error) {
                     console.error('Error fetching data:', error);
-                    document.getElementById("dns").innerHTML = '<tr><td>Error loading DNS data</td></tr>';
+                    document.querySelector("#dns tbody").innerHTML = '<tr><td colspan="3" class="error-message">Fout bij het laden van DNS gegevens. Controleer of de domeinnaam correct is.</td></tr>';
+                    document.getElementById("whois").innerHTML = '<div class="error-message">Fout bij het laden van WHOIS gegevens.</div>';
                 }
                 
-		document.getElementById("loadingText").hidden = true;
+                document.getElementById("loadingText").classList.add("hidden");
             }
 
             // Get the input field
