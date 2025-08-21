@@ -28,16 +28,61 @@
         <script>
             function createTableFromDnsData(dnsData) {
                 let html = "";
-                dnsData.forEach(record => {
+                let lastGroupType = null;
+                
+                for (let i = 0; i < dnsData.length; i++) {
+                    const record = dnsData[i];
+                    const currentGroupType = getGroupType(record, i, dnsData);
+                    
+                    // Add spacing when transitioning between different groups
+                    if (lastGroupType !== null && lastGroupType !== currentGroupType) {
+                        html += `<tr></tr>`;
+                    }
+                    
                     if (record.type === "hostname") {
                         html += `<tr><td>${record.name}</td></tr>`;
-                    } else if (record.type === "spacer") {
-                        html += `<tr></tr>`;
                     } else {
                         html += `<tr><td>${record.type}</td><td>${record.ttl}</td><td>${record.data}</td></tr>`;
                     }
-                });
+                    
+                    lastGroupType = currentGroupType;
+                }
                 return html;
+            }
+            
+            function getGroupType(record, index, dnsData) {
+                // Determine the logical group based on the record type and context
+                if (record.type === "DNSSEC") return "dnssec";
+                
+                // For hostname records, check the next record to determine the group
+                if (record.type === "hostname") {
+                    if (index + 1 < dnsData.length) {
+                        const nextRecord = dnsData[index + 1];
+                        if (record.name.startsWith("www.")) return "www";
+                        if (record.name.startsWith("mail.")) return "mail";
+                        return "domain";
+                    }
+                }
+                
+                // For DNS record types, determine group based on hostname context
+                if (record.type === "A" || record.type === "AAAA") {
+                    // Look backward for the hostname record to determine context
+                    for (let j = index - 1; j >= 0; j--) {
+                        if (dnsData[j].type === "hostname") {
+                            if (dnsData[j].name.startsWith("www.")) return "www";
+                            if (dnsData[j].name.startsWith("mail.")) return "mail";
+                            return "domain";
+                        }
+                    }
+                    // If no hostname found, this is likely the first domain group
+                    return "domain";
+                }
+                
+                if (record.type === "MX") return "mx";
+                if (record.type === "TXT") return "txt"; 
+                if (record.type === "NS") return "ns";
+                
+                return "other";
             }
 
             async function lookup() {
