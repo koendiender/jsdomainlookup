@@ -1,33 +1,348 @@
-<html>
+<!DOCTYPE html>
+<html lang="en">
 	<head>
-		<title>Koens Domain Tool</title>
+		<meta charset="UTF-8">
+		<meta name="viewport" content="width=device-width, initial-scale=1.0">
+		<title>Domain Lookup Tool</title>
 		<style>
-			tr {
-				height: 20;
+			:root {
+				--primary-color: #2563eb;
+				--primary-hover: #1d4ed8;
+				--success-color: #10b981;
+				--warning-color: #f59e0b;
+				--error-color: #ef4444;
+				--text-primary: #1f2937;
+				--text-secondary: #6b7280;
+				--background: #f9fafb;
+				--surface: #ffffff;
+				--border: #e5e7eb;
+				--border-hover: #d1d5db;
+				--shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.05);
+				--shadow-md: 0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);
+				--shadow-lg: 0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);
 			}
-            td {
-                min-width: 100px;
-            }
-            #dns {
-                float : left;
-                width : 60%;
-            }
-            #whois {
-                float : right;
-                width : 40%;
-            }
+
+			* {
+				box-sizing: border-box;
+			}
+
+			body {
+				font-family: system-ui, -apple-system, 'Segoe UI', 'Roboto', 'Ubuntu', 'Cantarell', 'Noto Sans', sans-serif;
+				line-height: 1.6;
+				color: var(--text-primary);
+				background-color: var(--background);
+				margin: 0;
+				padding: 0;
+			}
+
+			.container {
+				max-width: 1200px;
+				margin: 0 auto;
+				padding: 2rem 1rem;
+			}
+
+			.header {
+				text-align: center;
+				margin-bottom: 3rem;
+			}
+
+			.header h1 {
+				font-size: 2.5rem;
+				font-weight: 700;
+				color: var(--text-primary);
+				margin: 0 0 0.5rem 0;
+			}
+
+			.header p {
+				font-size: 1.125rem;
+				color: var(--text-secondary);
+				margin: 0;
+			}
+
+			.search-section {
+				background: var(--surface);
+				border-radius: 0.75rem;
+				padding: 2rem;
+				box-shadow: var(--shadow-md);
+				margin-bottom: 2rem;
+			}
+
+			.search-form {
+				display: flex;
+				flex-direction: column;
+				gap: 1rem;
+			}
+
+			.form-group {
+				display: flex;
+				flex-direction: column;
+				gap: 0.5rem;
+			}
+
+			.form-label {
+				font-weight: 500;
+				color: var(--text-primary);
+				font-size: 0.875rem;
+			}
+
+			.form-input {
+				padding: 0.75rem 1rem;
+				border: 2px solid var(--border);
+				border-radius: 0.5rem;
+				font-size: 1rem;
+				transition: border-color 0.2s ease, box-shadow 0.2s ease;
+				background-color: var(--surface);
+			}
+
+			.form-input:focus {
+				outline: none;
+				border-color: var(--primary-color);
+				box-shadow: 0 0 0 3px rgb(37 99 235 / 0.1);
+			}
+
+			.form-button {
+				padding: 0.75rem 1.5rem;
+				background-color: var(--primary-color);
+				color: white;
+				border: none;
+				border-radius: 0.5rem;
+				font-size: 1rem;
+				font-weight: 500;
+				cursor: pointer;
+				transition: all 0.2s ease;
+				box-shadow: var(--shadow-sm);
+			}
+
+			.form-button:hover {
+				background-color: var(--primary-hover);
+				box-shadow: var(--shadow-md);
+				transform: translateY(-1px);
+			}
+
+			.form-button:active {
+				transform: translateY(0);
+			}
+
+			.loading-indicator {
+				display: flex;
+				align-items: center;
+				gap: 0.5rem;
+				color: var(--text-secondary);
+				font-size: 0.875rem;
+			}
+
+			.loading-spinner {
+				width: 1rem;
+				height: 1rem;
+				border: 2px solid var(--border);
+				border-top: 2px solid var(--primary-color);
+				border-radius: 50%;
+				animation: spin 1s linear infinite;
+			}
+
+			@keyframes spin {
+				0% { transform: rotate(0deg); }
+				100% { transform: rotate(360deg); }
+			}
+
+			.results-grid {
+				display: grid;
+				grid-template-columns: 1fr;
+				gap: 2rem;
+			}
+
+			.results-section {
+				background: var(--surface);
+				border-radius: 0.75rem;
+				padding: 1.5rem;
+				box-shadow: var(--shadow-md);
+			}
+
+			.section-title {
+				font-size: 1.25rem;
+				font-weight: 600;
+				color: var(--text-primary);
+				margin: 0 0 1rem 0;
+				padding-bottom: 0.5rem;
+				border-bottom: 2px solid var(--border);
+			}
+
+			.dns-table {
+				width: 100%;
+				border-collapse: collapse;
+				margin-top: 1rem;
+			}
+
+			.dns-table th {
+				background-color: var(--background);
+				padding: 0.75rem;
+				text-align: left;
+				font-weight: 600;
+				color: var(--text-primary);
+				border-bottom: 2px solid var(--border);
+				font-size: 0.875rem;
+			}
+
+			.dns-table td {
+				padding: 0.75rem;
+				border-bottom: 1px solid var(--border);
+				vertical-align: top;
+				font-size: 0.875rem;
+			}
+
+			.dns-table tr:hover {
+				background-color: var(--background);
+			}
+
+			.dns-table .record-type {
+				font-weight: 500;
+				padding: 0.25rem 0.5rem;
+				border-radius: 0.25rem;
+				font-size: 0.75rem;
+				text-transform: uppercase;
+			}
+
+			.record-type.dnssec { background-color: #dbeafe; color: #1e40af; }
+			.record-type.hostname { background-color: #f3f4f6; color: #374151; font-weight: 600; }
+			.record-type.a { background-color: #dcfce7; color: #166534; }
+			.record-type.aaaa { background-color: #ddd6fe; color: #7c2d12; }
+			.record-type.mx { background-color: #fef3c7; color: #92400e; }
+			.record-type.txt { background-color: #fed7d7; color: #991b1b; }
+			.record-type.ns { background-color: #e0e7ff; color: #3730a3; }
+			.record-type.cname { background-color: #f0f9ff; color: #0c4a6e; }
+
+			.whois-content {
+				background-color: var(--background);
+				border: 1px solid var(--border);
+				border-radius: 0.5rem;
+				padding: 1rem;
+				font-family: 'Monaco', 'Menlo', 'Ubuntu Mono', monospace;
+				font-size: 0.75rem;
+				line-height: 1.5;
+				white-space: pre-wrap;
+				overflow-x: auto;
+				max-height: 500px;
+				overflow-y: auto;
+			}
+
+			.empty-state {
+				text-align: center;
+				padding: 2rem;
+				color: var(--text-secondary);
+			}
+
+			.error-state {
+				background-color: #fef2f2;
+				border: 1px solid #fecaca;
+				color: #991b1b;
+				padding: 1rem;
+				border-radius: 0.5rem;
+				margin-top: 1rem;
+			}
+
+			/* Responsive Design */
+			@media (min-width: 768px) {
+				.search-form {
+					flex-direction: row;
+					align-items: end;
+				}
+
+				.form-group {
+					flex: 1;
+				}
+
+				.form-button {
+					margin-top: auto;
+					align-self: stretch;
+				}
+
+				.results-grid {
+					grid-template-columns: 2fr 1fr;
+				}
+
+				.container {
+					padding: 3rem 2rem;
+				}
+			}
+
+			@media (min-width: 1024px) {
+				.header h1 {
+					font-size: 3rem;
+				}
+
+				.search-section {
+					padding: 2.5rem;
+				}
+			}
 		</style>
 	</head>
 	<body>
-		<label for="domain">Domeinnaam: </label>
-		<input type="text" name="domain" id="domain" value="" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
-		<button type="submit" id="button" onclick="lookup()">Zoek op</button>
-		<div id="loadingText" hidden>Loading...</div><br>
-        <table id="dns"></table>
-        <pre id="whois"></pre>
+		<div class="container">
+			<div class="header">
+				<h1>Domain Lookup Tool</h1>
+				<p>Get comprehensive DNS records and WHOIS information for any domain</p>
+			</div>
+
+			<div class="search-section">
+				<form class="search-form" onsubmit="event.preventDefault(); lookup();">
+					<div class="form-group">
+						<label for="domain" class="form-label">Domain Name</label>
+						<input 
+							type="text" 
+							name="domain" 
+							id="domain" 
+							class="form-input"
+							placeholder="example.com"
+							value="" 
+							autocomplete="off" 
+							autocorrect="off" 
+							autocapitalize="off" 
+							spellcheck="false"
+							required
+						>
+					</div>
+					<button type="submit" id="button" class="form-button">Look Up Domain</button>
+				</form>
+				<div id="loadingText" class="loading-indicator" hidden>
+					<div class="loading-spinner"></div>
+					<span>Looking up domain information...</span>
+				</div>
+			</div>
+
+			<div class="results-grid">
+				<div class="results-section">
+					<h2 class="section-title">DNS Records</h2>
+					<div id="dns-container">
+						<div class="empty-state">Enter a domain name above to see DNS records</div>
+					</div>
+				</div>
+
+				<div class="results-section">
+					<h2 class="section-title">WHOIS Information</h2>
+					<div id="whois-container">
+						<div class="empty-state">Enter a domain name above to see WHOIS data</div>
+					</div>
+				</div>
+			</div>
+		</div>
         <script>
             function createTableFromDnsData(dnsData) {
-                let html = "";
+                if (!dnsData || dnsData.length === 0) {
+                    return '<div class="empty-state">No DNS records found</div>';
+                }
+
+                let html = `
+                    <table class="dns-table">
+                        <thead>
+                            <tr>
+                                <th>Type</th>
+                                <th>TTL</th>
+                                <th>Value</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                `;
+                
                 let lastGroupType = null;
                 
                 for (let i = 0; i < dnsData.length; i++) {
@@ -36,17 +351,30 @@
                     
                     // Add spacing when transitioning between different groups
                     if (lastGroupType !== null && lastGroupType !== currentGroupType) {
-                        html += `<tr></tr>`;
+                        html += `<tr><td colspan="3" style="height: 0.5rem; border: none;"></td></tr>`;
                     }
                     
                     if (record.type === "hostname") {
-                        html += `<tr><td>${record.name}</td></tr>`;
+                        html += `<tr><td colspan="3" style="font-weight: 600; background-color: var(--background); color: var(--text-primary);">${record.name}</td></tr>`;
                     } else {
-                        html += `<tr><td>${record.type}</td><td>${record.ttl}</td><td>${record.data}</td></tr>`;
+                        const typeClass = record.type.toLowerCase().replace(/[^a-z]/g, '');
+                        html += `
+                            <tr>
+                                <td><span class="record-type ${typeClass}">${record.type}</span></td>
+                                <td>${record.ttl || '-'}</td>
+                                <td style="word-break: break-all;">${record.data || '-'}</td>
+                            </tr>
+                        `;
                     }
                     
                     lastGroupType = currentGroupType;
                 }
+                
+                html += `
+                        </tbody>
+                    </table>
+                `;
+                
                 return html;
             }
             
@@ -86,48 +414,81 @@
             }
 
             async function lookup() {
-		document.getElementById("loadingText").hidden = false;
-                document.getElementById("domain").value = document.getElementById("domain").value.replaceAll("https", "");
-                document.getElementById("domain").value = document.getElementById("domain").value.replaceAll("http", "");
-                document.getElementById("domain").value = document.getElementById("domain").value.replaceAll(":", "");
-                document.getElementById("domain").value = document.getElementById("domain").value.replaceAll("/", "");
-                document.getElementById("domain").value = document.getElementById("domain").value.replaceAll("www.", "");
-                const domain = document.getElementById("domain").value;
-                window.history.pushState({}, domain, `/${domain}`);
+                const loadingElement = document.getElementById("loadingText");
+                const domainInput = document.getElementById("domain");
+                const dnsContainer = document.getElementById("dns-container");
+                const whoisContainer = document.getElementById("whois-container");
+
+                // Show loading state
+                loadingElement.hidden = false;
                 
-                try {
-                    const dnsResponse = await fetch(`/api/dns?domain=${domain}`);
-                    const dnsData = await dnsResponse.json();
-                    document.getElementById("dns").innerHTML = createTableFromDnsData(dnsData);
-                    
-                    const whois = await fetch(`/api/whois?domain=${domain}`);
-                    document.getElementById("whois").innerHTML = await whois.text();
-                } catch (error) {
-                    console.error('Error fetching data:', error);
-                    document.getElementById("dns").innerHTML = '<tr><td>Error loading DNS data</td></tr>';
+                // Clean up domain input
+                let domain = domainInput.value.trim();
+                domain = domain.replace(/^https?:\/\//, '');
+                domain = domain.replace(/^www\./, '');
+                domain = domain.replace(/[:/]/g, '');
+                domainInput.value = domain;
+                
+                // Update URL
+                if (domain) {
+                    window.history.pushState({}, domain, `/${domain}`);
                 }
                 
-		document.getElementById("loadingText").hidden = true;
+                try {
+                    // Clear previous results
+                    dnsContainer.innerHTML = '<div class="empty-state">Loading DNS records...</div>';
+                    whoisContainer.innerHTML = '<div class="empty-state">Loading WHOIS data...</div>';
+                    
+                    // Fetch DNS data
+                    const dnsResponse = await fetch(`/api/dns?domain=${encodeURIComponent(domain)}`);
+                    if (!dnsResponse.ok) {
+                        throw new Error(`DNS lookup failed: ${dnsResponse.status} ${dnsResponse.statusText}`);
+                    }
+                    const dnsData = await dnsResponse.json();
+                    dnsContainer.innerHTML = createTableFromDnsData(dnsData);
+                    
+                    // Fetch WHOIS data
+                    const whoisResponse = await fetch(`/api/whois?domain=${encodeURIComponent(domain)}`);
+                    if (!whoisResponse.ok) {
+                        throw new Error(`WHOIS lookup failed: ${whoisResponse.status} ${whoisResponse.statusText}`);
+                    }
+                    const whoisText = await whoisResponse.text();
+                    
+                    if (whoisText.trim()) {
+                        whoisContainer.innerHTML = `<div class="whois-content">${whoisText}</div>`;
+                    } else {
+                        whoisContainer.innerHTML = '<div class="empty-state">No WHOIS data available</div>';
+                    }
+                    
+                } catch (error) {
+                    console.error('Error fetching data:', error);
+                    dnsContainer.innerHTML = `<div class="error-state">Error loading DNS data: ${error.message}</div>`;
+                    whoisContainer.innerHTML = `<div class="error-state">Error loading WHOIS data: ${error.message}</div>`;
+                }
+                
+                // Hide loading state
+                loadingElement.hidden = true;
             }
 
-            // Get the input field
-            var input = document.getElementById("domain");
+            // Initialize event listeners
+            document.addEventListener('DOMContentLoaded', function() {
+                const input = document.getElementById("domain");
+                
+                // Handle Enter key press
+                input.addEventListener("keypress", function(event) {
+                    if (event.key === "Enter") {
+                        event.preventDefault();
+                        lookup();
+                    }
+                });
 
-            // Execute a function when the user presses a key on the keyboard
-            input.addEventListener("keypress", function(event) {
-            // If the user presses the "Enter" key on the keyboard
-            if (event.key === "Enter") {
-                // Cancel the default action, if needed
-                event.preventDefault();
-                // Trigger the button element with a click
-                document.getElementById("button").click();
-            }
+                // Auto-lookup if domain is in URL path
+                const pathDomain = window.location.pathname.substring(1);
+                if (pathDomain && pathDomain !== "") {
+                    input.value = pathDomain;
+                    lookup();
+                }
             });
-
-            if (window.location.pathname != "/") {
-                document.getElementById("domain").value = window.location.pathname;
-                lookup();
-            }
         </script>
 	</body>
 </html>
