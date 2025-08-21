@@ -80,25 +80,34 @@ function convertTTL(seconds) {
   }
 }
 
-function formatText(input) {
-  let output = ""
+function formatData(input) {
+  let data = []
   if ("Answer" in input) {
     if (input.Question[0].type == 1 || input.Question[0].type == 28) {
-      output += `<tr><td>${input.Answer[0].name}</td></tr>`
+      data.push({
+        type: "hostname",
+        name: input.Answer[0].name,
+        ttl: "",
+        data: ""
+      })
     }
     input.Answer.forEach(answer => {
-      output += `<tr><td>${translateType(answer.type)}</td><td>${convertTTL(answer.TTL)}</td><td>${answer.data}${answer.ptr ? ` = ${answer.ptr}` : ""}</td></tr>`
+      data.push({
+        type: translateType(answer.type),
+        name: "",
+        ttl: convertTTL(answer.TTL),
+        data: answer.data + (answer.ptr ? ` = ${answer.ptr}` : "")
+      })
     })
-    output += "<tr/>"
   }
-  return output
+  return data
 }
 
 app.http('dns', {
   methods: ['GET'],
   authLevel: 'anonymous',
   handler: async (request, context) => {
-    let responseText = ""
+    let dnsData = []
 
     const { searchParams } = new URL(request.url)
     const domain = searchParams.get('domain')
@@ -106,57 +115,64 @@ app.http('dns', {
     // Get A and DNSSEC status
     let response = await fetch(`https://cloudflare-dns.com/dns-query?name=${domain}&type=A`, fetchInit)
     let result = await response.json()
-    responseText += `<tr><td>DNSSEC:</td><td>${result.AD}</td></tr><tr/>`
+    
+    // Add DNSSEC status
+    dnsData.push({
+      type: "DNSSEC",
+      name: "",
+      ttl: "",
+      data: result.AD.toString()
+    })
+    
     result = await getPTR(result)
-    responseText += `${formatText(result)}`
+    dnsData = dnsData.concat(formatData(result))
 
     // Get AAAA
     response = await fetch(`https://cloudflare-dns.com/dns-query?name=${domain}&type=AAAA`, fetchInit)
     result = await response.json()
     result = await getPTR(result)
-    responseText += `${formatText(result)}`
-
+    dnsData = dnsData.concat(formatData(result))
 
     // Get www. A
     response = await fetch(`https://cloudflare-dns.com/dns-query?name=www.${domain}&type=A`, fetchInit)
     result = await response.json()
     result = await getPTR(result)
-    responseText += `${formatText(result)}`
+    dnsData = dnsData.concat(formatData(result))
 
     // Get www. AAAA
     response = await fetch(`https://cloudflare-dns.com/dns-query?name=www.${domain}&type=AAAA`, fetchInit)
     result = await response.json()
     result = await getPTR(result)
-    responseText += `${formatText(result)}`
+    dnsData = dnsData.concat(formatData(result))
 
     // Get mail. A
     response = await fetch(`https://cloudflare-dns.com/dns-query?name=mail.${domain}&type=A`, fetchInit)
     result = await response.json()
     result = await getPTR(result)
-    responseText += `${formatText(result)}`
+    dnsData = dnsData.concat(formatData(result))
 
     // Get mail. AAAA
     response = await fetch(`https://cloudflare-dns.com/dns-query?name=mail.${domain}&type=AAAA`, fetchInit)
     result = await response.json()
     result = await getPTR(result)
-    responseText += `${formatText(result)}`
+    dnsData = dnsData.concat(formatData(result))
 
     // Get MX
     response = await fetch(`https://cloudflare-dns.com/dns-query?name=${domain}&type=MX`, fetchInit)
     result = await response.json()
-    responseText += `${formatText(result)}`
+    dnsData = dnsData.concat(formatData(result))
 
     // Get TXT
     response = await fetch(`https://cloudflare-dns.com/dns-query?name=${domain}&type=TXT`, fetchInit)
     result = await response.json()
-    responseText += `${formatText(result)}`
+    dnsData = dnsData.concat(formatData(result))
 
     // Get NS
     response = await fetch(`https://cloudflare-dns.com/dns-query?name=${domain}&type=NS`, fetchInit)
     result = await response.json()
-    responseText += `${formatText(result)}`
+    dnsData = dnsData.concat(formatData(result))
 
-    return new Response(responseText)
+    return Response.json(dnsData)
   }
 });
 

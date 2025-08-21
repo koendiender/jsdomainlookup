@@ -26,6 +26,18 @@
         <table id="dns"></table>
         <pre id="whois"></pre>
         <script>
+            function createTableFromDnsData(dnsData) {
+                let html = "";
+                dnsData.forEach(record => {
+                    if (record.type === "hostname") {
+                        html += `<tr><td>${record.name}</td></tr>`;
+                    } else {
+                        html += `<tr><td>${record.type}</td><td>${record.ttl}</td><td>${record.data}</td></tr>`;
+                    }
+                });
+                return html;
+            }
+
             async function lookup() {
 		document.getElementById("loadingText").hidden = false;
                 document.getElementById("domain").value = document.getElementById("domain").value.replaceAll("https", "");
@@ -35,10 +47,19 @@
                 document.getElementById("domain").value = document.getElementById("domain").value.replaceAll("www.", "");
                 const domain = document.getElementById("domain").value;
                 window.history.pushState({}, domain, `/${domain}`);
-                const dns = await fetch(`/api/dns?domain=${domain}`);
-                document.getElementById("dns").innerHTML = await dns.text();
-                const whois = await fetch(`/api/whois?domain=${domain}`);
-                document.getElementById("whois").innerHTML = await whois.text();
+                
+                try {
+                    const dnsResponse = await fetch(`/api/dns?domain=${domain}`);
+                    const dnsData = await dnsResponse.json();
+                    document.getElementById("dns").innerHTML = createTableFromDnsData(dnsData);
+                    
+                    const whois = await fetch(`/api/whois?domain=${domain}`);
+                    document.getElementById("whois").innerHTML = await whois.text();
+                } catch (error) {
+                    console.error('Error fetching data:', error);
+                    document.getElementById("dns").innerHTML = '<tr><td>Error loading DNS data</td></tr>';
+                }
+                
 		document.getElementById("loadingText").hidden = true;
             }
 
