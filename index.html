@@ -173,6 +173,7 @@
 			#dns {
 				width: 100%;
 				border-collapse: collapse;
+				table-layout: fixed;
 			}
 
 			#dns tr {
@@ -182,25 +183,25 @@
 			#dns td {
 				padding: 12px 8px;
 				vertical-align: top;
-				word-break: break-all;
 			}
 
 			#dns td:first-child {
 				font-weight: 600;
 				color: #667eea;
-				width: 80px;
+				width: 60px;
 			}
 
 			#dns td:nth-child(2) {
 				color: #666;
 				font-size: 0.9rem;
-				width: 60px;
+				width: 50px;
 			}
 
 			#dns td:last-child {
 				font-family: 'Courier New', monospace;
 				color: #333;
-				width: auto;
+				width: calc(100% - 110px);
+				word-break: break-all;
 			}
 
 			#whois {
