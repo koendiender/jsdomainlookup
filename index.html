@@ -31,6 +31,8 @@
                 dnsData.forEach(record => {
                     if (record.type === "hostname") {
                         html += `<tr><td>${record.name}</td></tr>`;
+                    } else if (record.type === "spacer") {
+                        html += `<tr></tr>`;
                     } else {
                         html += `<tr><td>${record.type}</td><td>${record.ttl}</td><td>${record.data}</td></tr>`;
                     }

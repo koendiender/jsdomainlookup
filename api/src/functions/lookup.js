@@ -99,6 +99,13 @@ function formatData(input) {
         data: answer.data + (answer.ptr ? ` = ${answer.ptr}` : "")
       })
     })
+    // Add spacer after each group (just like the original formatText did with "<tr/>")
+    data.push({
+      type: "spacer",
+      name: "",
+      ttl: "",
+      data: ""
+    })
   }
   return data
 }
@@ -122,6 +129,14 @@ app.http('dns', {
       name: "",
       ttl: "",
       data: result.AD.toString()
+    })
+    
+    // Add spacer after DNSSEC
+    dnsData.push({
+      type: "spacer",
+      name: "",
+      ttl: "",
+      data: ""
     })
     
     result = await getPTR(result)
