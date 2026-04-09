@@ -521,14 +521,14 @@
                 
                 try {
                     // Fetch DNS data
-                    const dnsResponse = await fetch(`/api/dns?domain=${cleanDomain}`);
+                    const dnsResponse = await fetch(`/api/dns?domain=${encodeURIComponent(cleanDomain)}`);
                     if (!dnsResponse.ok) {
                         throw new Error(`DNS lookup failed: ${dnsResponse.status}`);
                     }
                     const dnsData = await dnsResponse.json();
-                    
+
                     // Fetch WHOIS data
-                    const whoisResponse = await fetch(`/api/whois?domain=${cleanDomain}`);
+                    const whoisResponse = await fetch(`/api/whois?domain=${encodeURIComponent(cleanDomain)}`);
                     if (!whoisResponse.ok) {
                         throw new Error(`WHOIS lookup failed: ${whoisResponse.status}`);
                     }

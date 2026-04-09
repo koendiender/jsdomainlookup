@@ -6,6 +6,13 @@ const fetchInit = {
   }
 }
 
+function buildDnsUrl(name, type) {
+  const url = new URL('https://cloudflare-dns.com/dns-query');
+  url.searchParams.set('name', name);
+  url.searchParams.set('type', type);
+  return url.toString();
+}
+
 function translateType(typeInt) {
   switch (typeInt) {
     case 1:
@@ -27,43 +34,48 @@ function translateType(typeInt) {
   }
 }
 
-async function getPTR(input) {
-  if ("Answer" in input) {
-    for (const answer of input.Answer) {
-      if (answer.type == 1) {
-        const ipArray = answer.data.split(".")
-        const domain = `${ipArray[3]}.${ipArray[2]}.${ipArray[1]}.${ipArray[0]}.in-addr.arpa`
-        let response = await fetch(`https://cloudflare-dns.com/dns-query?name=${domain}&type=PTR`, fetchInit)
-        let result = await response.json()
-        if (result.Answer !== undefined) {
-          answer.ptr = result.Answer[0].data
-        }
-      } else if (answer.type == 28) {
-        let ipArray = answer.data.split(":")
-        if (ipArray.indexOf("") > -1) {
-          let index = ipArray.indexOf("0000")
-          while (ipArray.length < 8) {
-            ipArray.splice(index, 0, "0000")
-          }
-
-        }
-        ipArray.forEach(function (part, index) {
-          this[index] = this[index].padStart(4, "0")
-        }, ipArray)
-        ipArray = ipArray.join("").split("").reverse()
-        let domain = ""
-        for (char of ipArray) {
-          domain += `${char}.`
-        }
-        domain += `ip6.arpa`
-        let response = await fetch(`https://cloudflare-dns.com/dns-query?name=${domain}&type=PTR`, fetchInit)
-        let result = await response.json()
-        if (result.Answer !== undefined) {
-          answer.ptr = result.Answer[0].data
-        }
-      }
-    }
+function expandIPv6(ip) {
+  if (ip.includes('::')) {
+    const [left, right] = ip.split('::')
+    const leftParts = left ? left.split(':') : []
+    const rightParts = right ? right.split(':') : []
+    const missing = 8 - leftParts.length - rightParts.length
+    const middle = Array(missing).fill('0000')
+    return [...leftParts, ...middle, ...rightParts]
   }
+  return ip.split(':')
+}
+
+async function fetchPTR(domain) {
+  try {
+    const response = await fetch(buildDnsUrl(domain, 'PTR'), fetchInit)
+    if (!response.ok) return null
+    const result = await response.json()
+    return result.Answer && result.Answer.length > 0 ? result.Answer[0].data : null
+  } catch {
+    return null
+  }
+}
+
+async function getPTR(input) {
+  if (!input.Answer || !Array.isArray(input.Answer)) return input
+
+  await Promise.all(input.Answer.map(async (answer) => {
+    if (answer.type === 1) {
+      const parts = answer.data.split(".")
+      const domain = `${parts[3]}.${parts[2]}.${parts[1]}.${parts[0]}.in-addr.arpa`
+      answer.ptr = await fetchPTR(domain)
+    } else if (answer.type === 28) {
+      const ipArray = expandIPv6(answer.data)
+      ipArray.forEach((part, index, arr) => {
+        arr[index] = part.padStart(4, "0")
+      })
+      const reversed = ipArray.join("").split("").reverse()
+      const domain = reversed.join(".") + ".ip6.arpa"
+      answer.ptr = await fetchPTR(domain)
+    }
+  }))
+
   return input
 }
 
@@ -82,8 +94,8 @@ function convertTTL(seconds) {
 
 function formatData(input) {
   let data = []
-  if ("Answer" in input) {
-    if (input.Question[0].type == 1 || input.Question[0].type == 28) {
+  if (input.Answer && input.Answer.length > 0) {
+    if (input.Question[0].type === 1 || input.Question[0].type === 28) {
       data.push({
         type: "hostname",
         name: input.Answer[0].name,
@@ -103,76 +115,79 @@ function formatData(input) {
   return data
 }
 
+async function fetchDns(name, type) {
+  const response = await fetch(buildDnsUrl(name, type), fetchInit)
+  if (!response.ok) {
+    throw new Error(`DNS query failed: ${response.status} for ${name} ${type}`)
+  }
+  return response.json()
+}
+
 app.http('dns', {
   methods: ['GET'],
   authLevel: 'anonymous',
   handler: async (request, context) => {
-    let dnsData = []
-
     const { searchParams } = new URL(request.url)
     const domain = searchParams.get('domain')
 
-    // Get A and DNSSEC status
-    let response = await fetch(`https://cloudflare-dns.com/dns-query?name=${domain}&type=A`, fetchInit)
-    let result = await response.json()
-    
-    // Add DNSSEC status
-    dnsData.push({
-      type: "DNSSEC",
-      name: "",
-      ttl: "",
-      data: result.AD.toString()
-    })
-    
-    result = await getPTR(result)
-    dnsData = dnsData.concat(formatData(result))
+    if (!domain) {
+      return new Response(JSON.stringify({ error: 'domain parameter is required' }), {
+        status: 400,
+        headers: { 'Content-Type': 'application/json' }
+      })
+    }
 
-    // Get AAAA
-    response = await fetch(`https://cloudflare-dns.com/dns-query?name=${domain}&type=AAAA`, fetchInit)
-    result = await response.json()
-    result = await getPTR(result)
-    dnsData = dnsData.concat(formatData(result))
+    try {
+      // Fetch all DNS record types in parallel
+      const [aResult, aaaaResult, wwwAResult, wwwAAAAResult, mailAResult, mailAAAAResult, mxResult, txtResult, nsResult] = await Promise.all([
+        fetchDns(domain, 'A'),
+        fetchDns(domain, 'AAAA'),
+        fetchDns(`www.${domain}`, 'A'),
+        fetchDns(`www.${domain}`, 'AAAA'),
+        fetchDns(`mail.${domain}`, 'A'),
+        fetchDns(`mail.${domain}`, 'AAAA'),
+        fetchDns(domain, 'MX'),
+        fetchDns(domain, 'TXT'),
+        fetchDns(domain, 'NS'),
+      ])
 
-    // Get www. A
-    response = await fetch(`https://cloudflare-dns.com/dns-query?name=www.${domain}&type=A`, fetchInit)
-    result = await response.json()
-    result = await getPTR(result)
-    dnsData = dnsData.concat(formatData(result))
+      // Fetch PTR records in parallel for results that have IP addresses
+      const [aWithPTR, aaaaWithPTR, wwwAWithPTR, wwwAAAAWithPTR, mailAWithPTR, mailAAAAWithPTR] = await Promise.all([
+        getPTR(aResult),
+        getPTR(aaaaResult),
+        getPTR(wwwAResult),
+        getPTR(wwwAAAAResult),
+        getPTR(mailAResult),
+        getPTR(mailAAAAResult),
+      ])
 
-    // Get www. AAAA
-    response = await fetch(`https://cloudflare-dns.com/dns-query?name=www.${domain}&type=AAAA`, fetchInit)
-    result = await response.json()
-    result = await getPTR(result)
-    dnsData = dnsData.concat(formatData(result))
+      let dnsData = [{
+        type: "DNSSEC",
+        name: "",
+        ttl: "",
+        data: aResult.AD.toString()
+      }]
 
-    // Get mail. A
-    response = await fetch(`https://cloudflare-dns.com/dns-query?name=mail.${domain}&type=A`, fetchInit)
-    result = await response.json()
-    result = await getPTR(result)
-    dnsData = dnsData.concat(formatData(result))
+      dnsData = dnsData.concat(
+        formatData(aWithPTR),
+        formatData(aaaaWithPTR),
+        formatData(wwwAWithPTR),
+        formatData(wwwAAAAWithPTR),
+        formatData(mailAWithPTR),
+        formatData(mailAAAAWithPTR),
+        formatData(mxResult),
+        formatData(txtResult),
+        formatData(nsResult),
+      )
 
-    // Get mail. AAAA
-    response = await fetch(`https://cloudflare-dns.com/dns-query?name=mail.${domain}&type=AAAA`, fetchInit)
-    result = await response.json()
-    result = await getPTR(result)
-    dnsData = dnsData.concat(formatData(result))
-
-    // Get MX
-    response = await fetch(`https://cloudflare-dns.com/dns-query?name=${domain}&type=MX`, fetchInit)
-    result = await response.json()
-    dnsData = dnsData.concat(formatData(result))
-
-    // Get TXT
-    response = await fetch(`https://cloudflare-dns.com/dns-query?name=${domain}&type=TXT`, fetchInit)
-    result = await response.json()
-    dnsData = dnsData.concat(formatData(result))
-
-    // Get NS
-    response = await fetch(`https://cloudflare-dns.com/dns-query?name=${domain}&type=NS`, fetchInit)
-    result = await response.json()
-    dnsData = dnsData.concat(formatData(result))
-
-    return Response.json(dnsData)
+      return Response.json(dnsData)
+    } catch (error) {
+      context.log(`DNS lookup error for domain "${domain}":`, error.message)
+      return new Response(JSON.stringify({ error: 'DNS lookup failed' }), {
+        status: 500,
+        headers: { 'Content-Type': 'application/json' }
+      })
+    }
   }
 });
 
@@ -180,21 +195,26 @@ app.http('whois', {
   methods: ['GET'],
   authLevel: 'anonymous',
   handler: async (request, context) => {
-
-    const whoiser = require('whoiser')
-
     const { searchParams } = new URL(request.url)
     const domain = searchParams.get('domain')
 
-    const whoisResponse = await whoiser(domain, {raw: true})
-
-    let responseText = ""
-
-    for (const part in whoisResponse) {
-      responseText += whoisResponse[part].__raw
+    if (!domain) {
+      return new Response('domain parameter is required', { status: 400 })
     }
 
-    return new Response(responseText)
+    try {
+      const whoiser = require('whoiser')
+      const whoisResponse = await whoiser(domain, { raw: true })
 
+      let responseText = ""
+      for (const part in whoisResponse) {
+        responseText += whoisResponse[part].__raw
+      }
+
+      return new Response(responseText)
+    } catch (error) {
+      context.log(`WHOIS lookup error for domain "${domain}":`, error.message)
+      return new Response('WHOIS lookup failed', { status: 500 })
+    }
   }
 });
