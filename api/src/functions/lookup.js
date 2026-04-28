@@ -205,9 +205,7 @@ app.http('whois', {
     try {
       const { parse } = require('tldts')
       const parsed = parse(domain)
-      const registrableDomain = parsed.domain && parsed.publicSuffix
-        ? `${parsed.domain}.${parsed.publicSuffix}`
-        : domain
+      const registrableDomain = parsed.domain || domain
 
       const whoiser = require('whoiser')
       const whoisResponse = await whoiser(registrableDomain, { raw: true })
