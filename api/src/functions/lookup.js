@@ -203,8 +203,12 @@ app.http('whois', {
     }
 
     try {
+      const { parse } = require('tldts')
+      const parsed = parse(domain)
+      const registrableDomain = parsed.domain || domain
+
       const whoiser = require('whoiser')
-      const whoisResponse = await whoiser(domain, { raw: true })
+      const whoisResponse = await whoiser(registrableDomain, { raw: true })
 
       let responseText = ""
       for (const part in whoisResponse) {
