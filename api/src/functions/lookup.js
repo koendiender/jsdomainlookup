@@ -1,9 +1,25 @@
 const { app } = require('@azure/functions');
+const { parse } = require('tldts');
+
+// Maximum time (ms) to wait for any single outbound request before aborting.
+const REQUEST_TIMEOUT_MS = 10000;
 
 const fetchInit = {
   headers: {
     "Accept": "application/dns-json"
   }
+}
+
+// Validate and normalise a user-supplied domain. Returns the registrable
+// domain (e.g. "example.com") or null if the input isn't a valid domain.
+function validateDomain(input) {
+  if (typeof input !== 'string') return null
+  const trimmed = input.trim().toLowerCase()
+  // Guard against absurdly long input before handing it to the parser.
+  if (trimmed.length === 0 || trimmed.length > 253) return null
+  const parsed = parse(trimmed)
+  if (!parsed.domain || !parsed.isIcann) return null
+  return parsed.hostname || trimmed
 }
 
 function buildDnsUrl(name, type) {
@@ -48,7 +64,10 @@ function expandIPv6(ip) {
 
 async function fetchPTR(domain) {
   try {
-    const response = await fetch(buildDnsUrl(domain, 'PTR'), fetchInit)
+    const response = await fetch(buildDnsUrl(domain, 'PTR'), {
+      ...fetchInit,
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+    })
     if (!response.ok) return null
     const result = await response.json()
     return result.Answer && result.Answer.length > 0 ? result.Answer[0].data : null
@@ -116,7 +135,10 @@ function formatData(input) {
 }
 
 async function fetchDns(name, type) {
-  const response = await fetch(buildDnsUrl(name, type), fetchInit)
+  const response = await fetch(buildDnsUrl(name, type), {
+    ...fetchInit,
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+  })
   if (!response.ok) {
     throw new Error(`DNS query failed: ${response.status} for ${name} ${type}`)
   }
@@ -128,10 +150,18 @@ app.http('dns', {
   authLevel: 'anonymous',
   handler: async (request, context) => {
     const { searchParams } = new URL(request.url)
-    const domain = searchParams.get('domain')
+    const rawDomain = searchParams.get('domain')
 
-    if (!domain) {
+    if (!rawDomain) {
       return new Response(JSON.stringify({ error: 'domain parameter is required' }), {
+        status: 400,
+        headers: { 'Content-Type': 'application/json' }
+      })
+    }
+
+    const domain = validateDomain(rawDomain)
+    if (!domain) {
+      return new Response(JSON.stringify({ error: 'invalid domain' }), {
         status: 400,
         headers: { 'Content-Type': 'application/json' }
       })
@@ -196,19 +226,20 @@ app.http('whois', {
   authLevel: 'anonymous',
   handler: async (request, context) => {
     const { searchParams } = new URL(request.url)
-    const domain = searchParams.get('domain')
+    const rawDomain = searchParams.get('domain')
 
-    if (!domain) {
+    if (!rawDomain) {
       return new Response('domain parameter is required', { status: 400 })
     }
 
-    try {
-      const { parse } = require('tldts')
-      const parsed = parse(domain)
-      const registrableDomain = parsed.domain || domain
+    const registrableDomain = parse(rawDomain).domain
+    if (!registrableDomain || !validateDomain(rawDomain)) {
+      return new Response('invalid domain', { status: 400 })
+    }
 
+    try {
       const whoiser = require('whoiser')
-      const whoisResponse = await whoiser(registrableDomain, { raw: true })
+      const whoisResponse = await whoiser(registrableDomain, { raw: true, timeout: REQUEST_TIMEOUT_MS })
 
       let responseText = ""
       for (const part in whoisResponse) {
