@@ -488,16 +488,6 @@
                 document.getElementById("resultsContainer").classList.add("show");
             }
 
-            function showError(message) {
-                document.getElementById("dns").innerHTML = `
-                    <div class="empty-state">
-                        <div class="empty-state-icon">⚠️</div>
-                        <p>${escapeHtml(message)}</p>
-                    </div>
-                `;
-                document.getElementById("whois").textContent = "Error loading WHOIS data.";
-            }
-
             async function lookup() {
                 const domainInput = document.getElementById("domain");
                 const domain = domainInput.value.trim();
@@ -520,31 +510,42 @@
                 window.history.pushState({}, cleanDomain, `/${cleanDomain}`);
                 
                 try {
-                    // Fetch DNS data
-                    const dnsResponse = await fetch(`/api/dns?domain=${encodeURIComponent(cleanDomain)}`);
-                    if (!dnsResponse.ok) {
-                        throw new Error(`DNS lookup failed: ${dnsResponse.status}`);
-                    }
-                    const dnsData = await dnsResponse.json();
+                    // Fetch DNS and WHOIS data in parallel so a slow or failed
+                    // lookup on one doesn't block or hide the other.
+                    const [dnsResult, whoisResult] = await Promise.allSettled([
+                        fetch(`/api/dns?domain=${encodeURIComponent(cleanDomain)}`).then(r => {
+                            if (!r.ok) throw new Error(`DNS lookup failed: ${r.status}`);
+                            return r.json();
+                        }),
+                        fetch(`/api/whois?domain=${encodeURIComponent(cleanDomain)}`).then(r => {
+                            if (!r.ok) throw new Error(`WHOIS lookup failed: ${r.status}`);
+                            return r.text();
+                        })
+                    ]);
 
-                    // Fetch WHOIS data
-                    const whoisResponse = await fetch(`/api/whois?domain=${encodeURIComponent(cleanDomain)}`);
-                    if (!whoisResponse.ok) {
-                        throw new Error(`WHOIS lookup failed: ${whoisResponse.status}`);
+                    // Render DNS panel
+                    if (dnsResult.status === "fulfilled") {
+                        const dnsTable = createTableFromDnsData(dnsResult.value);
+                        document.getElementById("dns").innerHTML = dnsTable ?
+                            `<table class="dns-table">${dnsTable}</table>` :
+                            '<div class="empty-state"><div class="empty-state-icon">📭</div><p>No DNS records found</p></div>';
+                    } else {
+                        console.error('Error fetching DNS data:', dnsResult.reason);
+                        document.getElementById("dns").innerHTML = `
+                            <div class="empty-state">
+                                <div class="empty-state-icon">⚠️</div>
+                                <p>Error loading DNS data. Please check the domain name and try again.</p>
+                            </div>
+                        `;
                     }
-                    const whoisData = await whoisResponse.text();
-                    
-                    // Update UI with results
-                    const dnsTable = createTableFromDnsData(dnsData);
-                    document.getElementById("dns").innerHTML = dnsTable ? 
-                        `<table class="dns-table">${dnsTable}</table>` : 
-                        '<div class="empty-state"><div class="empty-state-icon">📭</div><p>No DNS records found</p></div>';
-                    
-                    document.getElementById("whois").textContent = whoisData || "No WHOIS information available.";
-                    
-                } catch (error) {
-                    console.error('Error fetching data:', error);
-                    showError('Error loading domain data. Please check the domain name and try again.');
+
+                    // Render WHOIS panel
+                    if (whoisResult.status === "fulfilled") {
+                        document.getElementById("whois").textContent = whoisResult.value || "No WHOIS information available.";
+                    } else {
+                        console.error('Error fetching WHOIS data:', whoisResult.reason);
+                        document.getElementById("whois").textContent = "Error loading WHOIS data.";
+                    }
                 } finally {
                     hideLoading();
                 }
