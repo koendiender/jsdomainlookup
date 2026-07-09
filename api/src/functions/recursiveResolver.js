@@ -397,6 +397,52 @@ async function isAuthenticated(name, type, records, rrsigs, deadline) {
   return dnssec.verifyRRset({ name: normaliseName(name), type, records }, rrsigs, keys);
 }
 
+// Cache-free chain walk that records each step, for diagnosing why validation
+// succeeds or fails in a live environment.
+async function diagnoseChain(zone, deadline, trace) {
+  if (zone === '') {
+    const { keys, rrsigs } = await fetchDNSKEY('', deadline);
+    trace.push(`root DNSKEY: ${keys.length} keys, ${rrsigs.length} rrsig(s)`);
+    const r = dnssec.checkRootKeys(keys, rrsigs);
+    trace.push(`root anchor check: secure=${r.secure}`);
+    return r;
+  }
+  const parent = await diagnoseChain(dnssec.parentOf(zone), deadline, trace);
+  if (!parent.secure) { trace.push(`${zone}: parent insecure, stopping`); return { keys: [], secure: false }; }
+  const { records: ds, rrsigs: dsSigs } = await fetchDS(zone, deadline);
+  trace.push(`${zone} DS: ${ds.length} record(s), ${dsSigs.length} rrsig(s)`);
+  if (!ds.length) { trace.push(`${zone}: no DS at parent (unsigned/insecure delegation)`); return { keys: [], secure: false }; }
+  const { keys, rrsigs } = await fetchDNSKEY(zone, deadline);
+  trace.push(`${zone} DNSKEY: ${keys.length} keys, ${rrsigs.length} rrsig(s)`);
+  const r = dnssec.checkDelegation(zone, keys, rrsigs, ds, dsSigs, parent.keys);
+  trace.push(`${zone} delegation check: secure=${r.secure}`);
+  return r;
+}
+
+// Run a fully-traced DNSSEC validation for one name/type, bypassing all caches.
+async function diagnose(name, type = 'A') {
+  const trace = [];
+  const deadline = now() + RESOLVE_BUDGET_MS * 2;
+  const target = normaliseName(name);
+  try {
+    const { records, rrsigs } = await resolveIterative(target, type, deadline);
+    trace.push(`resolve ${type} ${target}: ${records.length} record(s), ${rrsigs.length} rrsig(s)`);
+    if (!records.length) return { ad: false, trace };
+    if (!rrsigs.length) { trace.push('no RRSIGs in answer (zone unsigned, or DO bit not honored)'); return { ad: false, trace }; }
+    const sig = rrsigs.find((s) => s.typeCovered === type);
+    trace.push(`signer zone: ${sig ? sig.signersName : '(none)'}`);
+    if (!sig) return { ad: false, trace };
+    const chain = await diagnoseChain(normaliseName(sig.signersName), deadline, trace);
+    if (!chain.secure) return { ad: false, trace };
+    const ad = dnssec.verifyRRset({ name: target, type, records: records.map((r) => r.data) }, rrsigs, chain.keys);
+    trace.push(`final RRSIG verification over ${type} RRset: ${ad}`);
+    return { ad, trace };
+  } catch (e) {
+    trace.push(`ERROR: ${e.message}`);
+    return { ad: false, trace };
+  }
+}
+
 // --- Public API -----------------------------------------------------------
 
 function ensureTrailingDot(name) {
@@ -476,5 +522,6 @@ async function resolve(name, type, validate = true) {
 
 module.exports = {
   resolve,
+  diagnose,
   _internal: { buildQuery, formatRecordData, TYPE_TO_INT, decode: dnsPacket.decode },
 };

@@ -185,6 +185,13 @@ app.http('dns', {
 
     const mode = parseResolverMode(searchParams.get('resolver'))
 
+    // Diagnostic endpoint: trace the recursive DNSSEC validation chain.
+    if (searchParams.get('debug') === 'dnssec') {
+      const { diagnose } = require('./recursiveResolver')
+      const result = await diagnose(domain, 'A')
+      return Response.json({ domain, ...result })
+    }
+
     try {
       // Fetch all DNS record types in parallel
       const [aResult, aaaaResult, wwwAResult, wwwAAAAResult, mailAResult, mailAAAAResult, mxResult, txtResult, nsResult] = await Promise.all([
