@@ -73,7 +73,8 @@ function expandIPv6(ip) {
 async function fetchPTR(domain, mode) {
   try {
     if (mode === 'recursive') {
-      const result = await recursiveResolve(domain, 'PTR')
+      // Skip DNSSEC validation for reverse lookups; the AD flag isn't shown.
+      const result = await recursiveResolve(domain, 'PTR', false)
       return result.Answer && result.Answer.length > 0 ? result.Answer[0].data : null
     }
     const response = await fetch(buildDnsUrl(domain, 'PTR'), {

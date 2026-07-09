@@ -18,6 +18,7 @@
 const dgram = require('dgram');
 const net = require('net');
 const dnsPacket = require('dns-packet');
+const dnssec = require('./dnssec');
 
 // Per-query network timeout and an upper bound on delegation-chain steps.
 const QUERY_TIMEOUT_MS = 3000;
@@ -85,8 +86,14 @@ function buildQuery(name, type) {
     // referrals rather than recursing on our behalf.
     flags: 0,
     questions: [{ type, name }],
-    // Advertise a larger UDP payload via EDNS(0) to reduce truncation.
-    additionals: [{ type: 'OPT', name: '.', udpPayloadSize: EDNS_UDP_SIZE }],
+    // Advertise a larger UDP payload via EDNS(0) to reduce truncation, and set
+    // the DO bit so servers return DNSSEC records (RRSIG/DNSKEY/DS).
+    additionals: [{
+      type: 'OPT',
+      name: '.',
+      udpPayloadSize: EDNS_UDP_SIZE,
+      flags: dnsPacket.DNSSEC_OK,
+    }],
   });
   return { id, buffer };
 }
@@ -228,10 +235,15 @@ async function resolveIterative(name, type, deadline, depth = 0) {
     if (now() > deadline) throw new Error('resolution budget exceeded');
     const response = await queryAny(servers, name, type, deadline);
 
+    // RRSIG records covering `type` in this response, kept for DNSSEC validation.
+    const sigsFor = (owner) => response.answers
+      .filter((a) => a.type === 'RRSIG' && a.data.typeCovered === type && eqName(a.name, owner))
+      .map((a) => a.data);
+
     // Direct answer for the requested type?
     const direct = response.answers.filter((a) => a.type === type && eqName(a.name, name));
     if (direct.length) {
-      return { records: direct, cnames: cnameChain };
+      return { records: direct, cnames: cnameChain, rrsigs: sigsFor(name) };
     }
 
     // CNAME redirection?
@@ -242,10 +254,10 @@ async function resolveIterative(name, type, deadline, depth = 0) {
       // The target's records may already be in this same answer section.
       const inline = response.answers.filter((a) => a.type === type && eqName(a.name, target));
       if (inline.length) {
-        return { records: inline, cnames: cnameChain };
+        return { records: inline, cnames: cnameChain, rrsigs: sigsFor(target) };
       }
       const sub = await resolveIterative(target, type, deadline, depth + 1);
-      return { records: sub.records, cnames: cnameChain.concat(sub.cnames) };
+      return { records: sub.records, cnames: cnameChain.concat(sub.cnames), rrsigs: sub.rrsigs };
     }
 
     // Referral to a child zone?
@@ -292,10 +304,97 @@ async function resolveIterative(name, type, deadline, depth = 0) {
     }
 
     // Authoritative response with no answer and no referral: NODATA / NXDOMAIN.
-    return { records: [], cnames: cnameChain };
+    return { records: [], cnames: cnameChain, rrsigs: [] };
   }
 
   throw new Error(`delegation chain too long for "${name}"`);
+}
+
+// --- DNSSEC chain of trust ------------------------------------------------
+
+// Cached, in-flight-deduplicated validated DNSKEY sets per zone.
+const keysCache = new Map(); // zone -> { promise, expires }
+
+// Authoritative server IPs for a zone (root for the empty zone). Resolving the
+// zone's NS records populates the delegation cache as a side effect.
+async function getZoneServers(zone, deadline) {
+  if (zone === '') return ROOT_SERVERS.slice();
+  const cached = cacheGet(delegationCache, zone);
+  if (cached) return cached.servers.slice();
+  await resolveIterative(zone, 'NS', deadline);
+  const populated = cacheGet(delegationCache, zone);
+  if (populated) return populated.servers.slice();
+  // Fall back to resolving the NS names ourselves.
+  const addrs = await resolveNsAddresses(zone, deadline, 0).catch(() => []);
+  if (addrs.length) return addrs;
+  throw new Error(`could not find nameservers for zone "${zone}"`);
+}
+
+// Fetch the DNSKEY RRset (and its RRSIGs) for a zone from its own servers.
+async function fetchDNSKEY(zone, deadline) {
+  const qname = zone === '' ? '.' : zone;
+  const servers = await getZoneServers(zone, deadline);
+  const response = await queryAny(servers, qname, 'DNSKEY', deadline);
+  const keys = response.answers.filter((a) => a.type === 'DNSKEY').map((a) => a.data);
+  const rrsigs = response.answers
+    .filter((a) => a.type === 'RRSIG' && a.data.typeCovered === 'DNSKEY')
+    .map((a) => a.data);
+  return { keys, rrsigs };
+}
+
+// Fetch the DS RRset (and its RRSIGs) for a zone from its PARENT's servers.
+async function fetchDS(zone, deadline) {
+  const parent = dnssec.parentOf(zone);
+  const servers = await getZoneServers(parent, deadline);
+  const response = await queryAny(servers, zone, 'DS', deadline);
+  const records = response.answers
+    .filter((a) => a.type === 'DS' && eqName(a.name, zone)).map((a) => a.data);
+  const rrsigs = response.answers
+    .filter((a) => a.type === 'RRSIG' && a.data.typeCovered === 'DS').map((a) => a.data);
+  return { records, rrsigs };
+}
+
+// Recursively establish the validated DNSKEY set for a zone: validate the
+// parent, then verify this zone's DS + DNSKEY against it. The crypto decisions
+// live in the dnssec module; this function only supplies the network fetches.
+async function computeValidatedKeys(zone, deadline) {
+  if (zone === '') {
+    const { keys, rrsigs } = await fetchDNSKEY('', deadline);
+    return dnssec.checkRootKeys(keys, rrsigs);
+  }
+
+  const parent = await getValidatedKeys(dnssec.parentOf(zone), deadline);
+  if (!parent.secure) return { keys: [], secure: false };
+
+  const { records: dsRecords, rrsigs: dsSigs } = await fetchDS(zone, deadline);
+  if (!dsRecords.length) return { keys: [], secure: false };
+
+  const { keys, rrsigs } = await fetchDNSKEY(zone, deadline);
+  return dnssec.checkDelegation(zone, keys, rrsigs, dsRecords, dsSigs, parent.keys);
+}
+
+function getValidatedKeys(zone, deadline) {
+  zone = normaliseName(zone);
+  const cached = keysCache.get(zone);
+  if (cached && cached.expires > now()) return cached.promise;
+  const promise = computeValidatedKeys(zone, deadline);
+  keysCache.set(zone, { promise, expires: now() + 3600 * 1000 });
+  // Don't cache failures — allow a retry on the next request.
+  promise.catch(() => {
+    if (keysCache.get(zone)?.promise === promise) keysCache.delete(zone);
+  });
+  return promise;
+}
+
+// Determine whether an answer RRset is DNSSEC-authenticated: the signer zone's
+// keys must chain to the root anchor, and an RRSIG must verify over the RRset.
+async function isAuthenticated(name, type, records, rrsigs, deadline) {
+  if (!records.length || !rrsigs.length) return false;
+  const sig = rrsigs.find((s) => s.typeCovered === type);
+  if (!sig) return false;
+  const { keys, secure } = await getValidatedKeys(normaliseName(sig.signersName), deadline);
+  if (!secure) return false;
+  return dnssec.verifyRRset({ name: normaliseName(name), type, records }, rrsigs, keys);
 }
 
 // --- Public API -----------------------------------------------------------
@@ -328,14 +427,26 @@ function formatRecordData(record) {
 }
 
 // Resolve `name`/`type` from the root and return a Cloudflare-DoH-shaped
-// object: { Status, AD, Question: [...], Answer: [...] }.
-async function resolve(name, type) {
+// object: { Status, AD, Question: [...], Answer: [...] }. When `validate` is
+// true (the default) the DNSSEC chain of trust is checked to set the AD flag.
+async function resolve(name, type, validate = true) {
   const typeStr = String(type).toUpperCase();
   const typeInt = TYPE_TO_INT[typeStr];
   if (!typeInt) throw new Error(`unsupported record type: ${type}`);
 
   const deadline = now() + RESOLVE_BUDGET_MS;
-  const { records, cnames } = await resolveIterative(name, typeStr, deadline);
+  const { records, cnames, rrsigs } = await resolveIterative(name, typeStr, deadline);
+
+  // Validate the DNSSEC chain of trust for the answer. Any failure (unsigned
+  // zone, broken chain, or timeout) simply means "not authenticated".
+  let authenticated = false;
+  if (validate) {
+    try {
+      authenticated = await isAuthenticated(
+        normaliseName(name), typeStr, records.map((r) => r.data), rrsigs, deadline,
+      );
+    } catch { authenticated = false; }
+  }
 
   const answer = [];
   for (const c of cnames) {
@@ -357,8 +468,7 @@ async function resolve(name, type) {
 
   return {
     Status: 0,
-    // We do not perform DNSSEC validation, so the answer is not authenticated.
-    AD: false,
+    AD: authenticated,
     Question: [{ name: normaliseName(name), type: typeInt }],
     Answer: answer,
   };
