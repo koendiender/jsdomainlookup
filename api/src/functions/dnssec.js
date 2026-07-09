@@ -25,7 +25,7 @@ const ROOT_ANCHORS = [
     keyTag: 20326,
     algorithm: 8,
     digestType: 2,
-    digest: 'E06D44B80B8F1D39A95C0B0D7C65D08458E880409BBC683457104237C7F8EC8D',
+    digest: Buffer.from('E06D44B80B8F1D39A95C0B0D7C65D08458E880409BBC683457104237C7F8EC8D', 'hex'),
   },
 ];
 
@@ -251,10 +251,13 @@ function parentOf(zone) {
 }
 
 // Does `key` hash to the digest published in DS record `ds` for `zone`?
+// `ds.digest` may be a Buffer (decoded DS record) or a hex string (trust anchor).
 function dsMatchesKey(zone, key, ds) {
   const computed = computeDS(zone, key, ds.digestType);
-  return !!computed && computed.keyTag === ds.keyTag
-    && key.algorithm === ds.algorithm && computed.digest.equals(ds.digest);
+  if (!computed) return false;
+  const dsDigest = Buffer.isBuffer(ds.digest) ? ds.digest : Buffer.from(ds.digest, 'hex');
+  return computed.keyTag === ds.keyTag
+    && key.algorithm === ds.algorithm && computed.digest.equals(dsDigest);
 }
 
 // Validate the root DNSKEY set against the hardcoded trust anchor(s): a KSK
