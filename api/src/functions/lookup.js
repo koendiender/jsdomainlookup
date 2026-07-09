@@ -1,5 +1,6 @@
 const { app } = require('@azure/functions');
 const { parse } = require('tldts');
+const { resolve: recursiveResolve } = require('./recursiveResolver');
 
 // Maximum time (ms) to wait for any single outbound request before aborting.
 const REQUEST_TIMEOUT_MS = 10000;
@@ -8,6 +9,13 @@ const fetchInit = {
   headers: {
     "Accept": "application/dns-json"
   }
+}
+
+// Resolver backends. "cloudflare" (default) proxies queries through
+// Cloudflare's DNS-over-HTTPS endpoint; "recursive" performs the full
+// recursion in-process, walking the delegation chain from the root servers.
+function parseResolverMode(value) {
+  return value === 'recursive' ? 'recursive' : 'cloudflare';
 }
 
 // Validate and normalise a user-supplied domain. Returns the registrable
@@ -62,8 +70,12 @@ function expandIPv6(ip) {
   return ip.split(':')
 }
 
-async function fetchPTR(domain) {
+async function fetchPTR(domain, mode) {
   try {
+    if (mode === 'recursive') {
+      const result = await recursiveResolve(domain, 'PTR')
+      return result.Answer && result.Answer.length > 0 ? result.Answer[0].data : null
+    }
     const response = await fetch(buildDnsUrl(domain, 'PTR'), {
       ...fetchInit,
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
@@ -76,14 +88,14 @@ async function fetchPTR(domain) {
   }
 }
 
-async function getPTR(input) {
+async function getPTR(input, mode) {
   if (!input.Answer || !Array.isArray(input.Answer)) return input
 
   await Promise.all(input.Answer.map(async (answer) => {
     if (answer.type === 1) {
       const parts = answer.data.split(".")
       const domain = `${parts[3]}.${parts[2]}.${parts[1]}.${parts[0]}.in-addr.arpa`
-      answer.ptr = await fetchPTR(domain)
+      answer.ptr = await fetchPTR(domain, mode)
     } else if (answer.type === 28) {
       const ipArray = expandIPv6(answer.data)
       ipArray.forEach((part, index, arr) => {
@@ -91,7 +103,7 @@ async function getPTR(input) {
       })
       const reversed = ipArray.join("").split("").reverse()
       const domain = reversed.join(".") + ".ip6.arpa"
-      answer.ptr = await fetchPTR(domain)
+      answer.ptr = await fetchPTR(domain, mode)
     }
   }))
 
@@ -134,7 +146,10 @@ function formatData(input) {
   return data
 }
 
-async function fetchDns(name, type) {
+async function fetchDns(name, type, mode) {
+  if (mode === 'recursive') {
+    return recursiveResolve(name, type)
+  }
   const response = await fetch(buildDnsUrl(name, type), {
     ...fetchInit,
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
@@ -167,28 +182,30 @@ app.http('dns', {
       })
     }
 
+    const mode = parseResolverMode(searchParams.get('resolver'))
+
     try {
       // Fetch all DNS record types in parallel
       const [aResult, aaaaResult, wwwAResult, wwwAAAAResult, mailAResult, mailAAAAResult, mxResult, txtResult, nsResult] = await Promise.all([
-        fetchDns(domain, 'A'),
-        fetchDns(domain, 'AAAA'),
-        fetchDns(`www.${domain}`, 'A'),
-        fetchDns(`www.${domain}`, 'AAAA'),
-        fetchDns(`mail.${domain}`, 'A'),
-        fetchDns(`mail.${domain}`, 'AAAA'),
-        fetchDns(domain, 'MX'),
-        fetchDns(domain, 'TXT'),
-        fetchDns(domain, 'NS'),
+        fetchDns(domain, 'A', mode),
+        fetchDns(domain, 'AAAA', mode),
+        fetchDns(`www.${domain}`, 'A', mode),
+        fetchDns(`www.${domain}`, 'AAAA', mode),
+        fetchDns(`mail.${domain}`, 'A', mode),
+        fetchDns(`mail.${domain}`, 'AAAA', mode),
+        fetchDns(domain, 'MX', mode),
+        fetchDns(domain, 'TXT', mode),
+        fetchDns(domain, 'NS', mode),
       ])
 
       // Fetch PTR records in parallel for results that have IP addresses
       const [aWithPTR, aaaaWithPTR, wwwAWithPTR, wwwAAAAWithPTR, mailAWithPTR, mailAAAAWithPTR] = await Promise.all([
-        getPTR(aResult),
-        getPTR(aaaaResult),
-        getPTR(wwwAResult),
-        getPTR(wwwAAAAResult),
-        getPTR(mailAResult),
-        getPTR(mailAAAAResult),
+        getPTR(aResult, mode),
+        getPTR(aaaaResult, mode),
+        getPTR(wwwAResult, mode),
+        getPTR(wwwAAAAResult, mode),
+        getPTR(mailAResult, mode),
+        getPTR(mailAAAAResult, mode),
       ])
 
       let dnsData = [{
