@@ -1,5 +1,5 @@
 {
-	"image": "mcr.microsoft.com/devcontainers/javascript-node:1-18-bullseye",
+	"image": "mcr.microsoft.com/devcontainers/javascript-node:22",
 	"onCreateCommand": "npm install -g @azure/static-web-apps-cli@latest && npm i -g azure-functions-core-tools@3 --unsafe-perm true && npm install -g azure-functions-core-tools@4",
 	"customizations": {
 		// Configure properties specific to VS Code.
