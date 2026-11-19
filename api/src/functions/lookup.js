@@ -273,7 +273,7 @@ app.http('whois', {
 
       return new Response(responseText)
     } catch (error) {
-      context.log(`WHOIS lookup error for domain "${domain}":`, error.message)
+      context.log(`WHOIS lookup error for domain "${registrableDomain}":`, error.message)
       return new Response('WHOIS lookup failed', { status: 500 })
     }
   }
