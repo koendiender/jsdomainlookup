@@ -7,7 +7,7 @@
   },
   "scripts": {
     "start": "func start",
-    "test": "echo \"No tests yet...\""
+    "test": "node --test \"test/**/*.test.js\""
   },
   "dependencies": {
     "@azure/functions": "^4.0.0",

@@ -19,6 +19,7 @@ const dgram = require('dgram');
 const net = require('net');
 const dnsPacket = require('dns-packet');
 const dnssec = require('./dnssec');
+const { TtlCache } = require('../lib/ttlCache');
 
 // Per-query network timeout and an upper bound on delegation-chain steps.
 const QUERY_TIMEOUT_MS = 3000;
@@ -53,22 +54,27 @@ const TYPE_TO_INT = { A: 1, NS: 2, CNAME: 5, SOA: 6, PTR: 12, MX: 15, TXT: 16, A
 
 // Short-lived, process-wide caches so multiple queries for the same domain
 // (A, AAAA, MX, TXT, NS, PTR ...) can reuse the delegation chain we already
-// discovered instead of walking from the root every single time.
-const delegationCache = new Map(); // zone -> { servers: string[], expires: number }
-const nsAddrCache = new Map();      // ns name -> { addrs: string[], expires: number }
+// discovered instead of walking from the root every single time. They are
+// size-bounded (LRU) so a long-lived instance doesn't grow without limit as it
+// sees more and more distinct domains.
+const delegationCache = new TtlCache(2000); // zone -> server IPs
+const nsAddrCache = new TtlCache(2000);     // ns name -> IPv4 addresses
+
+// In-flight lookups, so concurrent identical work is done once and shared.
+const inflightResolves = new Map(); // "name|type|validate" -> Promise
+const inflightNsAddrs = new Map();  // ns name -> Promise<addrs>
 
 function now() {
   return Date.now();
 }
 
-function cacheGet(map, key) {
-  const entry = map.get(key);
-  if (!entry) return null;
-  if (entry.expires <= now()) {
-    map.delete(key);
-    return null;
-  }
-  return entry;
+// Run `fn` once per key while a call is pending; concurrent callers share it.
+function shared(map, key, fn) {
+  const pending = map.get(key);
+  if (pending) return pending;
+  const promise = Promise.resolve().then(fn).finally(() => map.delete(key));
+  map.set(key, promise);
+  return promise;
 }
 
 function normaliseName(name) {
@@ -164,7 +170,7 @@ function tcpQuery(server, packet, id, timeout) {
   });
 }
 
-async function queryServer(server, name, type, timeout) {
+async function networkQuery(server, name, type, timeout) {
   const { id, buffer } = buildQuery(name, type);
   const response = await udpQuery(server, buffer, id, timeout);
   if (response.flag_tc) {
@@ -172,6 +178,10 @@ async function queryServer(server, name, type, timeout) {
   }
   return response;
 }
+
+// The function used to send a single query; swappable so tests can run the
+// resolver against canned responses instead of the network.
+let queryServer = networkQuery;
 
 // Try each candidate server in turn until one answers.
 async function queryAny(servers, name, type, deadline) {
@@ -194,35 +204,31 @@ function eqName(a, b) {
   return normaliseName(a) === normaliseName(b);
 }
 
-// Pick the deepest cached delegation whose zone is an ancestor of `name`,
-// so we can skip re-walking the top of the tree.
+// Pick the deepest cached delegation whose zone is `name` or one of its
+// ancestors, so we can skip re-walking the top of the tree.
 function startingPoint(name) {
-  let servers = ROOT_SERVERS.slice();
-  let bestLen = -1;
-  const target = normaliseName(name);
-  for (const [zone, entry] of delegationCache) {
-    if (entry.expires <= now()) continue;
-    if (target === zone || target.endsWith(`.${zone}`) || zone === '') {
-      if (zone.length > bestLen) {
-        bestLen = zone.length;
-        servers = entry.servers;
-      }
-    }
+  let zone = normaliseName(name);
+  while (zone !== '') {
+    const servers = delegationCache.get(zone);
+    if (servers) return servers.slice();
+    zone = dnssec.parentOf(zone);
   }
-  return servers.slice();
+  return ROOT_SERVERS.slice();
 }
 
-async function resolveNsAddresses(nsName, deadline, depth) {
+function resolveNsAddresses(nsName, deadline, depth) {
   const key = normaliseName(nsName);
-  const cached = cacheGet(nsAddrCache, key);
-  if (cached) return cached.addrs;
-  const result = await resolveIterative(key, 'A', deadline, depth + 1);
-  const addrs = result.records.map((r) => r.data).filter((ip) => ip && !ip.includes(':'));
-  if (addrs.length) {
-    const ttl = Math.max(30, Math.min(...result.records.map((r) => r.ttl || 0)) || 300);
-    nsAddrCache.set(key, { addrs, expires: now() + ttl * 1000 });
-  }
-  return addrs;
+  const cached = nsAddrCache.get(key);
+  if (cached) return Promise.resolve(cached);
+  return shared(inflightNsAddrs, key, async () => {
+    const result = await resolveIterative(key, 'A', deadline, depth + 1);
+    const addrs = result.records.map((r) => r.data).filter((ip) => ip && !ip.includes(':'));
+    if (addrs.length) {
+      const ttl = Math.max(30, Math.min(...result.records.map((r) => r.ttl || 0)) || 300);
+      nsAddrCache.set(key, addrs, ttl * 1000);
+    }
+    return addrs;
+  });
 }
 
 async function resolveIterative(name, type, deadline, depth = 0) {
@@ -257,7 +263,9 @@ async function resolveIterative(name, type, deadline, depth = 0) {
         return { records: inline, cnames: cnameChain, rrsigs: sigsFor(target) };
       }
       const sub = await resolveIterative(target, type, deadline, depth + 1);
-      return { records: sub.records, cnames: cnameChain.concat(sub.cnames), rrsigs: sub.rrsigs };
+      return {
+        records: sub.records, cnames: cnameChain.concat(sub.cnames), rrsigs: sub.rrsigs, rcode: sub.rcode,
+      };
     }
 
     // Referral to a child zone?
@@ -298,13 +306,13 @@ async function resolveIterative(name, type, deadline, depth = 0) {
       }
 
       const ttl = Math.max(30, Math.min(...nsRecords.map((r) => r.ttl || 0)) || 300);
-      delegationCache.set(zone, { servers: nextServers, expires: now() + ttl * 1000 });
+      delegationCache.set(zone, nextServers, ttl * 1000);
       servers = nextServers;
       continue;
     }
 
     // Authoritative response with no answer and no referral: NODATA / NXDOMAIN.
-    return { records: [], cnames: cnameChain, rrsigs: [] };
+    return { records: [], cnames: cnameChain, rrsigs: [], rcode: response.rcode || 'NOERROR' };
   }
 
   throw new Error(`delegation chain too long for "${name}"`);
@@ -313,17 +321,17 @@ async function resolveIterative(name, type, deadline, depth = 0) {
 // --- DNSSEC chain of trust ------------------------------------------------
 
 // Cached, in-flight-deduplicated validated DNSKEY sets per zone.
-const keysCache = new Map(); // zone -> { promise, expires }
+const keysCache = new TtlCache(1000); // zone -> Promise<{ keys, secure }>
 
 // Authoritative server IPs for a zone (root for the empty zone). Resolving the
 // zone's NS records populates the delegation cache as a side effect.
 async function getZoneServers(zone, deadline) {
   if (zone === '') return ROOT_SERVERS.slice();
-  const cached = cacheGet(delegationCache, zone);
-  if (cached) return cached.servers.slice();
+  const cached = delegationCache.get(zone);
+  if (cached) return cached.slice();
   await resolveIterative(zone, 'NS', deadline);
-  const populated = cacheGet(delegationCache, zone);
-  if (populated) return populated.servers.slice();
+  const populated = delegationCache.get(zone);
+  if (populated) return populated.slice();
   // Fall back to resolving the NS names ourselves.
   const addrs = await resolveNsAddresses(zone, deadline, 0).catch(() => []);
   if (addrs.length) return addrs;
@@ -376,12 +384,12 @@ async function computeValidatedKeys(zone, deadline) {
 function getValidatedKeys(zone, deadline) {
   zone = normaliseName(zone);
   const cached = keysCache.get(zone);
-  if (cached && cached.expires > now()) return cached.promise;
+  if (cached) return cached;
   const promise = computeValidatedKeys(zone, deadline);
-  keysCache.set(zone, { promise, expires: now() + 3600 * 1000 });
+  keysCache.set(zone, promise, 3600 * 1000);
   // Don't cache failures — allow a retry on the next request.
   promise.catch(() => {
-    if (keysCache.get(zone)?.promise === promise) keysCache.delete(zone);
+    if (keysCache.get(zone) === promise) keysCache.delete(zone);
   });
   return promise;
 }
@@ -473,16 +481,23 @@ function formatRecordData(record) {
   }
 }
 
+const RCODE_TO_INT = { NOERROR: 0, FORMERR: 1, SERVFAIL: 2, NXDOMAIN: 3, NOTIMP: 4, REFUSED: 5 };
+
 // Resolve `name`/`type` from the root and return a Cloudflare-DoH-shaped
 // object: { Status, AD, Question: [...], Answer: [...] }. When `validate` is
 // true (the default) the DNSSEC chain of trust is checked to set the AD flag.
-async function resolve(name, type, validate = true) {
+// Concurrent identical calls share one resolution.
+function resolve(name, type, validate = true) {
   const typeStr = String(type).toUpperCase();
-  const typeInt = TYPE_TO_INT[typeStr];
-  if (!typeInt) throw new Error(`unsupported record type: ${type}`);
+  if (!TYPE_TO_INT[typeStr]) return Promise.reject(new Error(`unsupported record type: ${type}`));
+  const key = `${normaliseName(name)}|${typeStr}|${validate}`;
+  return shared(inflightResolves, key, () => resolveUncached(name, typeStr, validate));
+}
 
+async function resolveUncached(name, typeStr, validate) {
+  const typeInt = TYPE_TO_INT[typeStr];
   const deadline = now() + RESOLVE_BUDGET_MS;
-  const { records, cnames, rrsigs } = await resolveIterative(name, typeStr, deadline);
+  const { records, cnames, rrsigs, rcode } = await resolveIterative(name, typeStr, deadline);
 
   // Validate the DNSSEC chain of trust for the answer. Any failure (unsigned
   // zone, broken chain, or timeout) simply means "not authenticated".
@@ -517,7 +532,7 @@ async function resolve(name, type, validate = true) {
   }
 
   return {
-    Status: 0,
+    Status: records.length ? 0 : (RCODE_TO_INT[rcode] ?? 0),
     AD: authenticated,
     Question: [{ name: normaliseName(name), type: typeInt }],
     Answer: answer,
@@ -527,5 +542,22 @@ async function resolve(name, type, validate = true) {
 module.exports = {
   resolve,
   diagnose,
-  _internal: { buildQuery, formatRecordData, TYPE_TO_INT, decode: dnsPacket.decode },
+  _internal: {
+    buildQuery,
+    formatRecordData,
+    startingPoint,
+    TYPE_TO_INT,
+    ROOT_SERVERS,
+    decode: dnsPacket.decode,
+    caches: { delegationCache, nsAddrCache, keysCache },
+    // Replace the network transport (server, name, type, timeout) => response.
+    setQueryFn(fn) { queryServer = fn || networkQuery; },
+    clearCaches() {
+      delegationCache.clear();
+      nsAddrCache.clear();
+      keysCache.clear();
+      inflightResolves.clear();
+      inflightNsAddrs.clear();
+    },
+  },
 };
