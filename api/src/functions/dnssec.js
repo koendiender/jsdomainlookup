@@ -18,9 +18,17 @@ const TYPE_INT = {
   DS: 43, RRSIG: 46, NSEC: 47, DNSKEY: 48, NSEC3: 50,
 };
 
-// The IANA root zone trust anchor(s). KSK-2017 (key tag 20326) is the current
-// root key-signing key; its SHA-256 DS digest is the anchor we bootstrap from.
+// The IANA root zone trust anchors (https://data.iana.org/root-anchors/).
+// KSK-2017 (key tag 20326) and KSK-2024 (key tag 38696). The root DNSKEY RRset
+// has been signed by KSK-2024 since the October 2026 rollover, so both must be
+// trusted: any anchored KSK that signs the root DNSKEY RRset is accepted.
 const ROOT_ANCHORS = [
+  {
+    keyTag: 38696,
+    algorithm: 8,
+    digestType: 2,
+    digest: Buffer.from('683D2D0ACB8C9B712A1948B27F741219298D0A450D612C483AF444A4C0FB2B16', 'hex'),
+  },
   {
     keyTag: 20326,
     algorithm: 8,
@@ -264,11 +272,12 @@ function dsMatchesKey(zone, key, ds) {
 // must match an anchor DS and must sign the DNSKEY RRset. Returns the trusted
 // key set on success.
 function checkRootKeys(keys, dnskeyRRsigs, anchors = ROOT_ANCHORS) {
-  for (const anchor of anchors) {
-    const ksk = keys.find((k) => dsMatchesKey('', k, anchor));
-    if (ksk && verifyRRset({ name: '', type: 'DNSKEY', records: keys }, dnskeyRRsigs, [ksk])) {
-      return { keys, secure: true };
-    }
+  // Every published KSK that matches an anchor may sign the DNSKEY RRset (during
+  // a rollover the old key can still be published while the new one signs).
+  const anchored = keys.filter((k) => anchors.some((a) => dsMatchesKey('', k, a)));
+  if (anchored.length
+    && verifyRRset({ name: '', type: 'DNSKEY', records: keys }, dnskeyRRsigs, anchored)) {
+    return { keys, secure: true };
   }
   return { keys: [], secure: false };
 }

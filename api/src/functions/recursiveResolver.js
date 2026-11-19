@@ -426,6 +426,7 @@ async function diagnose(name, type = 'A') {
   const target = normaliseName(name);
   try {
     const { records, rrsigs } = await resolveIterative(target, type, deadline);
+    const owner = records.length ? normaliseName(records[0].name) : target;
     trace.push(`resolve ${type} ${target}: ${records.length} record(s), ${rrsigs.length} rrsig(s)`);
     if (!records.length) return { ad: false, trace };
     if (!rrsigs.length) { trace.push('no RRSIGs in answer (zone unsigned, or DO bit not honored)'); return { ad: false, trace }; }
@@ -434,7 +435,7 @@ async function diagnose(name, type = 'A') {
     if (!sig) return { ad: false, trace };
     const chain = await diagnoseChain(normaliseName(sig.signersName), deadline, trace);
     if (!chain.secure) return { ad: false, trace };
-    const ad = dnssec.verifyRRset({ name: target, type, records: records.map((r) => r.data) }, rrsigs, chain.keys);
+    const ad = dnssec.verifyRRset({ name: owner, type, records: records.map((r) => r.data) }, rrsigs, chain.keys);
     trace.push(`final RRSIG verification over ${type} RRset: ${ad}`);
     return { ad, trace };
   } catch (e) {
@@ -488,8 +489,11 @@ async function resolve(name, type, validate = true) {
   let authenticated = false;
   if (validate) {
     try {
+      // The signed RRset is owned by the final CNAME target, not necessarily
+      // the queried name.
+      const owner = records.length ? records[0].name : name;
       authenticated = await isAuthenticated(
-        normaliseName(name), typeStr, records.map((r) => r.data), rrsigs, deadline,
+        normaliseName(owner), typeStr, records.map((r) => r.data), rrsigs, deadline,
       );
     } catch { authenticated = false; }
   }
