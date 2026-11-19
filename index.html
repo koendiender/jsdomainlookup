@@ -37,9 +37,9 @@
 			}
 
 			.container {
-				max-width: 1200px;
+				max-width: none;
 				margin: 0 auto;
-				padding: 2rem 1rem;
+				padding: 2rem clamp(1rem, 3vw, 3rem);
 			}
 
 			.header {
@@ -149,9 +149,16 @@
 
 			.results-container {
 				display: grid;
-				grid-template-columns: 1fr 1fr;
+				grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
 				gap: 2rem;
 				margin-top: 2rem;
+				align-items: start;
+			}
+
+			@media (max-width: 1100px) {
+				.results-container {
+					grid-template-columns: minmax(0, 1fr);
+				}
 			}
 
 			.result-card {
@@ -187,36 +194,105 @@
 			}
 
 			.dns-table td {
-				padding: 0.75rem 0.5rem;
+				padding: 0.6rem 0.75rem;
 				vertical-align: top;
 			}
 
 			.dns-table td:first-child {
-				font-weight: 500;
-				color: var(--text-primary);
-				width: 80px;
+				width: 5.5rem;
 			}
 
 			.dns-table td:nth-child(2) {
 				color: var(--text-secondary);
-				font-size: 0.875rem;
-				width: 60px;
+				font-size: 0.8125rem;
+				width: 5rem;
+				white-space: nowrap;
+				padding-top: 0.75rem;
 			}
 
 			.dns-table td:last-child {
 				color: var(--text-primary);
-				word-break: break-all;
+				overflow-wrap: anywhere;
 			}
 
-			.dns-group-header {
-				background: var(--background-color) !important;
-				font-weight: 600 !important;
-				color: var(--text-primary) !important;
+			.dns-table tbody tr:not(.dns-group-header):hover {
+				background: #f1f5f9;
+			}
+
+			.record-type {
+				display: inline-block;
+				min-width: 3.5rem;
+				padding: 0.125rem 0.5rem;
+				border-radius: 0.25rem;
+				background: #eff6ff;
+				color: var(--primary-color);
+				font-size: 0.75rem;
+				font-weight: 600;
+				text-align: center;
+				letter-spacing: 0.02em;
+			}
+
+			.record-value {
+				font-family: 'SF Mono', 'Monaco', 'Menlo', 'Ubuntu Mono', monospace;
+				font-size: 0.875rem;
+			}
+
+			.record-meta {
+				display: flex;
+				flex-wrap: wrap;
+				gap: 0.25rem 0.75rem;
+				margin-top: 0.25rem;
+				font-size: 0.8125rem;
+				color: var(--text-secondary);
+			}
+
+			.record-meta .asn {
+				font-weight: 500;
+				color: var(--text-primary);
+			}
+
+			.record-meta .prefix {
+				font-family: 'SF Mono', 'Monaco', 'Menlo', 'Ubuntu Mono', monospace;
+			}
+
+			.status-badge {
+				display: inline-block;
+				padding: 0.125rem 0.625rem;
+				border-radius: 999px;
+				font-size: 0.8125rem;
+				font-weight: 600;
+			}
+
+			.status-badge.ok {
+				background: #d1fae5;
+				color: #047857;
+			}
+
+			.status-badge.bad {
+				background: #fee2e2;
+				color: #b91c1c;
 			}
 
 			.dns-group-header td {
-				padding: 1rem 0.5rem !important;
-				border-top: 2px solid var(--border-color);
+				padding: 1.25rem 0.75rem 0.5rem !important;
+				font-size: 0.8125rem;
+				font-weight: 600;
+				text-transform: uppercase;
+				letter-spacing: 0.05em;
+				color: var(--text-secondary);
+				border-bottom: 2px solid var(--border-color);
+			}
+
+			.dns-group-header:first-child td {
+				padding-top: 0.25rem !important;
+			}
+
+			.dns-group-header .group-host {
+				margin-left: 0.5rem;
+				font-family: 'SF Mono', 'Monaco', 'Menlo', 'Ubuntu Mono', monospace;
+				text-transform: none;
+				letter-spacing: 0;
+				font-weight: 400;
 			}
 
 			.whois-content {
@@ -229,7 +305,7 @@
 				background: var(--background-color);
 				padding: 1rem;
 				border-radius: 0.25rem;
-				max-height: 600px;
+				max-height: 80vh;
 				overflow-y: auto;
 			}
 
@@ -420,37 +496,80 @@
 		</style>
         <script>
             function createTableFromDnsData(dnsData) {
+                // Sections: DNSSEC, then one per queried hostname (A/AAAA and
+                // any CNAMEs in their answers), then MX / TXT / NS. Consecutive
+                // records belonging to the same section share one header.
                 let html = "";
-                let lastGroupType = null;
-                
-                for (let i = 0; i < dnsData.length; i++) {
-                    const record = dnsData[i];
-                    const currentGroupType = getGroupType(record, i, dnsData);
-                    
-                    // Add group header when transitioning between different groups
-                    if (lastGroupType !== null && lastGroupType !== currentGroupType) {
-                        html += `<tr class="dns-group-header"><td colspan="3">${getGroupDisplayName(currentGroupType)}</td></tr>`;
-                    } else if (lastGroupType === null) {
-                        html += `<tr class="dns-group-header"><td colspan="3">${getGroupDisplayName(currentGroupType)}</td></tr>`;
-                    }
-                    
+                let lastKey = null;
+                let host = null; // current hostname section, if any
+                let seen = new Set();
+
+                for (const record of dnsData) {
                     if (record.type === "hostname") {
-                        // Skip hostname records as they're now shown as group headers
-                    } else {
-                        html += `<tr><td>${record.type}</td><td>${record.ttl}</td><td>${escapeHtml(record.data)}</td></tr>`;
+                        host = record.name.replace(/\.$/, "");
+                        continue;
                     }
-                    
-                    lastGroupType = currentGroupType;
+                    let group;
+                    if (record.type === "DNSSEC") {
+                        group = "dnssec";
+                    } else if (["MX", "TXT", "NS"].includes(record.type)) {
+                        host = null;
+                        group = record.type.toLowerCase();
+                    } else if (host) {
+                        group = host.startsWith("www.") ? "www" : host.startsWith("mail.") ? "mail" : "domain";
+                    } else {
+                        group = "other";
+                    }
+
+                    const key = group + "|" + (host || "");
+                    if (key !== lastKey) seen = new Set();
+                    // A and AAAA lookups both return the same CNAME chain;
+                    // show each record only once per section.
+                    const recordId = record.type + "|" + record.data;
+                    if (seen.has(recordId)) continue;
+                    seen.add(recordId);
+                    if (key !== lastKey) {
+                        const hostLabel = host ? `<span class="group-host">${escapeHtml(host)}</span>` : "";
+                        html += `<tr class="dns-group-header"><td colspan="3">${getGroupDisplayName(group)}${hostLabel}</td></tr>`;
+                        lastKey = key;
+                    }
+                    html += renderRecord(record);
                 }
                 return html;
+            }
+
+            function renderRecord(record) {
+                if (record.type === "DNSSEC") {
+                    const on = record.data === "true";
+                    const badge = `<span class="status-badge ${on ? "ok" : "bad"}">${on ? "✓ Signed &amp; validated" : "✗ Not validated"}</span>`;
+                    return `<tr><td><span class="record-type">DNSSEC</span></td><td></td><td>${badge}</td></tr>`;
+                }
+
+                let value = escapeHtml(record.data);
+                let meta = "";
+                if (record.type === "A" || record.type === "AAAA") {
+                    // API format: "<ip>[ = <ptr>][ [AS<n> <name>[ · <prefix>]]]"
+                    const m = record.data.match(/^(\S+)(?: = (\S+))?(?: \[(.+?)(?: · ([^\]]+))?\])?$/);
+                    if (m) {
+                        value = escapeHtml(m[1]);
+                        const parts = [];
+                        if (m[2]) parts.push(`<span>↩ ${escapeHtml(m[2])}</span>`);
+                        if (m[3]) parts.push(`<span class="asn">${escapeHtml(m[3])}</span>`);
+                        if (m[4]) parts.push(`<span class="prefix">${escapeHtml(m[4])}</span>`);
+                        if (parts.length) meta = `<div class="record-meta">${parts.join("")}</div>`;
+                    }
+                }
+                return `<tr><td><span class="record-type">${escapeHtml(record.type)}</span></td>` +
+                    `<td>${escapeHtml(record.ttl)}</td>` +
+                    `<td><div class="record-value">${value}</div>${meta}</td></tr>`;
             }
 
             function getGroupDisplayName(groupType) {
                 const names = {
                     'dnssec': '🔒 DNSSEC Status',
-                    'domain': '🌐 Domain Records',
-                    'www': '🌍 WWW Subdomain',
-                    'mail': '📧 Mail Subdomain',
+                    'domain': '🌐 Domain',
+                    'www': '🌍 WWW',
+                    'mail': '📧 Mail',
                     'mx': '📮 Mail Exchange (MX)',
                     'txt': '📝 Text Records (TXT)',
                     'ns': '🗄️ Name Servers (NS)',
@@ -470,41 +589,6 @@
                 return text.replace(/[&<>"']/g, function(m) { return map[m]; });
             }
             
-            function getGroupType(record, index, dnsData) {
-                // Determine the logical group based on the record type and context
-                if (record.type === "DNSSEC") return "dnssec";
-                
-                // For hostname records, check the next record to determine the group
-                if (record.type === "hostname") {
-                    if (index + 1 < dnsData.length) {
-                        const nextRecord = dnsData[index + 1];
-                        if (record.name.startsWith("www.")) return "www";
-                        if (record.name.startsWith("mail.")) return "mail";
-                        return "domain";
-                    }
-                }
-                
-                // For DNS record types, determine group based on hostname context
-                if (record.type === "A" || record.type === "AAAA") {
-                    // Look backward for the hostname record to determine context
-                    for (let j = index - 1; j >= 0; j--) {
-                        if (dnsData[j].type === "hostname") {
-                            if (dnsData[j].name.startsWith("www.")) return "www";
-                            if (dnsData[j].name.startsWith("mail.")) return "mail";
-                            return "domain";
-                        }
-                    }
-                    // If no hostname found, this is likely the first domain group
-                    return "domain";
-                }
-                
-                if (record.type === "MX") return "mx";
-                if (record.type === "TXT") return "txt"; 
-                if (record.type === "NS") return "ns";
-                
-                return "other";
-            }
-
             function showLoading() {
                 document.getElementById("loadingText").classList.add("show");
                 document.getElementById("resultsContainer").classList.remove("show");
