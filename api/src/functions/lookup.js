@@ -70,14 +70,35 @@ function expandIPv6(ip) {
   return ip.split(':')
 }
 
-async function fetchPTR(domain, mode) {
+// Return the reverse-ordered form of an A/AAAA answer's address, as used by
+// in-addr.arpa / ip6.arpa and Team Cymru's origin zones: dotted octets for
+// IPv4, dotted nibbles for IPv6. Returns null for any other record type.
+function reverseAddress(answer) {
+  if (answer.type === 1) {
+    return answer.data.split('.').reverse().join('.')
+  }
+  if (answer.type === 28) {
+    return expandIPv6(answer.data)
+      .map(part => part.padStart(4, '0'))
+      .join('')
+      .split('')
+      .reverse()
+      .join('.')
+  }
+  return null
+}
+
+// Look up `name`/`type` and return the data of the first answer, or null on
+// any failure. Used for best-effort enrichment (PTR, ASN) where a miss must
+// never break the main lookup.
+async function fetchFirstAnswer(name, type, mode) {
   try {
     if (mode === 'recursive') {
-      // Skip DNSSEC validation for reverse lookups; the AD flag isn't shown.
-      const result = await recursiveResolve(domain, 'PTR', false)
+      // Skip DNSSEC validation for enrichment lookups; the AD flag isn't shown.
+      const result = await recursiveResolve(name, type, false)
       return result.Answer && result.Answer.length > 0 ? result.Answer[0].data : null
     }
-    const response = await fetch(buildDnsUrl(domain, 'PTR'), {
+    const response = await fetch(buildDnsUrl(name, type), {
       ...fetchInit,
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
     })
@@ -89,26 +110,58 @@ async function fetchPTR(domain, mode) {
   }
 }
 
-async function getPTR(input, mode) {
+// Split a Team Cymru TXT answer ("13335 | 104.16.0.0/13 | US | arin | ...")
+// into trimmed fields.
+function parseCymruTxt(data) {
+  return data.replace(/"/g, '').split('|').map(field => field.trim())
+}
+
+// Resolve the origin ASN of an A/AAAA answer via Team Cymru's DNS service.
+// `asNameCache` maps ASN -> Promise<name>, so each AS name is fetched once
+// per request even when many addresses share an ASN.
+async function fetchASN(answer, mode, asNameCache) {
+  const reversed = reverseAddress(answer)
+  if (!reversed) return null
+  const zone = answer.type === 1 ? 'origin.asn.cymru.com' : 'origin6.asn.cymru.com'
+  const originTxt = await fetchFirstAnswer(`${reversed}.${zone}`, 'TXT', mode)
+  if (!originTxt) return null
+
+  const [asnField, prefix, country] = parseCymruTxt(originTxt)
+  // Prefixes announced by several ASes list them space-separated; show the first.
+  const asn = (asnField || '').split(/\s+/)[0]
+  if (!/^\d+$/.test(asn)) return null
+
+  if (!asNameCache.has(asn)) {
+    asNameCache.set(asn, fetchFirstAnswer(`AS${asn}.asn.cymru.com`, 'TXT', mode)
+      .then(txt => (txt ? parseCymruTxt(txt)[4] || null : null)))
+  }
+  const name = await asNameCache.get(asn)
+  return { asn, prefix: prefix || null, country: country || null, name }
+}
+
+// Attach PTR and ASN information to every A/AAAA answer in a DNS result.
+async function enrichAddresses(input, mode, asNameCache) {
   if (!input.Answer || !Array.isArray(input.Answer)) return input
 
   await Promise.all(input.Answer.map(async (answer) => {
-    if (answer.type === 1) {
-      const parts = answer.data.split(".")
-      const domain = `${parts[3]}.${parts[2]}.${parts[1]}.${parts[0]}.in-addr.arpa`
-      answer.ptr = await fetchPTR(domain, mode)
-    } else if (answer.type === 28) {
-      const ipArray = expandIPv6(answer.data)
-      ipArray.forEach((part, index, arr) => {
-        arr[index] = part.padStart(4, "0")
-      })
-      const reversed = ipArray.join("").split("").reverse()
-      const domain = reversed.join(".") + ".ip6.arpa"
-      answer.ptr = await fetchPTR(domain, mode)
-    }
+    const reversed = reverseAddress(answer)
+    if (!reversed) return
+    const ptrZone = answer.type === 1 ? 'in-addr.arpa' : 'ip6.arpa'
+    const [ptr, asn] = await Promise.all([
+      fetchFirstAnswer(`${reversed}.${ptrZone}`, 'PTR', mode),
+      fetchASN(answer, mode, asNameCache),
+    ])
+    answer.ptr = ptr
+    answer.asn = asn
   }))
 
   return input
+}
+
+function formatASN(asn) {
+  if (!asn) return ""
+  const label = asn.name ? `AS${asn.asn} ${asn.name}` : `AS${asn.asn}`
+  return ` [${label}${asn.prefix ? ` · ${asn.prefix}` : ""}]`
 }
 
 function convertTTL(seconds) {
@@ -140,7 +193,7 @@ function formatData(input) {
         type: translateType(answer.type),
         name: "",
         ttl: convertTTL(answer.TTL),
-        data: answer.data + (answer.ptr ? ` = ${answer.ptr}` : "")
+        data: answer.data + (answer.ptr ? ` = ${answer.ptr}` : "") + formatASN(answer.asn)
       })
     })
   }
@@ -206,14 +259,15 @@ app.http('dns', {
         fetchDns(domain, 'NS', mode),
       ])
 
-      // Fetch PTR records in parallel for results that have IP addresses
+      // Fetch PTR and ASN info in parallel for results that have IP addresses
+      const asNameCache = new Map()
       const [aWithPTR, aaaaWithPTR, wwwAWithPTR, wwwAAAAWithPTR, mailAWithPTR, mailAAAAWithPTR] = await Promise.all([
-        getPTR(aResult, mode),
-        getPTR(aaaaResult, mode),
-        getPTR(wwwAResult, mode),
-        getPTR(wwwAAAAResult, mode),
-        getPTR(mailAResult, mode),
-        getPTR(mailAAAAResult, mode),
+        enrichAddresses(aResult, mode, asNameCache),
+        enrichAddresses(aaaaResult, mode, asNameCache),
+        enrichAddresses(wwwAResult, mode, asNameCache),
+        enrichAddresses(wwwAAAAResult, mode, asNameCache),
+        enrichAddresses(mailAResult, mode, asNameCache),
+        enrichAddresses(mailAAAAResult, mode, asNameCache),
       ])
 
       let dnsData = [{
