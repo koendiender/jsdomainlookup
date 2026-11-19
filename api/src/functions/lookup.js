@@ -1,9 +1,32 @@
 const { app } = require('@azure/functions');
 const { parse } = require('tldts');
-const { resolve: recursiveResolve } = require('./recursiveResolver');
+const { resolve: recursiveResolve, diagnose } = require('./recursiveResolver');
+const { RateLimiter, clientKey } = require('../lib/rateLimit');
+const {
+  RCODE,
+  validateDomain,
+  reverseAddress,
+  parseCymruTxt,
+  formatData,
+} = require('../lib/dnsFormat');
 
 // Maximum time (ms) to wait for any single outbound request before aborting.
 const REQUEST_TIMEOUT_MS = 10000;
+
+// Successful lookups may be cached briefly by browsers and the edge, so a user
+// refreshing the page doesn't trigger a whole new batch of upstream queries.
+const CACHE_OK = 'public, max-age=60';
+const CACHE_NONE = 'no-store';
+
+// Per-client request budgets (per Functions instance). A recursive lookup does
+// far more upstream work than a Cloudflare-proxied one, so it costs more.
+const dnsLimiter = new RateLimiter({ limit: 30, windowMs: 60_000 });
+const whoisLimiter = new RateLimiter({ limit: 20, windowMs: 60_000 });
+const RECURSIVE_COST = 3;
+
+// The DNSSEC diagnostic endpoint bypasses every cache and is expensive, so it
+// is only served when explicitly enabled via app settings.
+const DNSSEC_DEBUG_ENABLED = process.env.ENABLE_DNSSEC_DEBUG === 'true';
 
 const fetchInit = {
   headers: {
@@ -18,18 +41,6 @@ function parseResolverMode(value) {
   return value === 'recursive' ? 'recursive' : 'cloudflare';
 }
 
-// Validate and normalise a user-supplied domain. Returns the registrable
-// domain (e.g. "example.com") or null if the input isn't a valid domain.
-function validateDomain(input) {
-  if (typeof input !== 'string') return null
-  const trimmed = input.trim().toLowerCase()
-  // Guard against absurdly long input before handing it to the parser.
-  if (trimmed.length === 0 || trimmed.length > 253) return null
-  const parsed = parse(trimmed)
-  if (!parsed.domain || !parsed.isIcann) return null
-  return parsed.hostname || trimmed
-}
-
 function buildDnsUrl(name, type) {
   const url = new URL('https://cloudflare-dns.com/dns-query');
   url.searchParams.set('name', name);
@@ -37,55 +48,19 @@ function buildDnsUrl(name, type) {
   return url.toString();
 }
 
-function translateType(typeInt) {
-  switch (typeInt) {
-    case 1:
-      return "A"
-    case 2:
-      return "NS"
-    case 5:
-      return "CNAME"
-    case 12:
-      return "PTR"
-    case 15:
-      return "MX"
-    case 16:
-      return "TXT"
-    case 28:
-      return "AAAA"
-    default:
-      return typeInt
-  }
+function jsonResponse(status, body, cacheControl = CACHE_NONE, extraHeaders = {}) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json', 'Cache-Control': cacheControl, ...extraHeaders }
+  })
 }
 
-function expandIPv6(ip) {
-  if (ip.includes('::')) {
-    const [left, right] = ip.split('::')
-    const leftParts = left ? left.split(':') : []
-    const rightParts = right ? right.split(':') : []
-    const missing = 8 - leftParts.length - rightParts.length
-    const middle = Array(missing).fill('0000')
-    return [...leftParts, ...middle, ...rightParts]
+function tooManyRequests(retryAfterSeconds, asJson) {
+  const headers = { 'Retry-After': String(retryAfterSeconds), 'Cache-Control': CACHE_NONE }
+  if (asJson) {
+    return jsonResponse(429, { error: 'rate_limited', message: 'Too many requests, please slow down.' }, CACHE_NONE, headers)
   }
-  return ip.split(':')
-}
-
-// Return the reverse-ordered form of an A/AAAA answer's address, as used by
-// in-addr.arpa / ip6.arpa and Team Cymru's origin zones: dotted octets for
-// IPv4, dotted nibbles for IPv6. Returns null for any other record type.
-function reverseAddress(answer) {
-  if (answer.type === 1) {
-    return answer.data.split('.').reverse().join('.')
-  }
-  if (answer.type === 28) {
-    return expandIPv6(answer.data)
-      .map(part => part.padStart(4, '0'))
-      .join('')
-      .split('')
-      .reverse()
-      .join('.')
-  }
-  return null
+  return new Response('Too many requests, please slow down.', { status: 429, headers })
 }
 
 // Look up `name`/`type` and return the data of the first answer, or null on
@@ -108,12 +83,6 @@ async function fetchFirstAnswer(name, type, mode) {
   } catch {
     return null
   }
-}
-
-// Split a Team Cymru TXT answer ("13335 | 104.16.0.0/13 | US | arin | ...")
-// into trimmed fields.
-function parseCymruTxt(data) {
-  return data.replace(/"/g, '').split('|').map(field => field.trim())
 }
 
 // Resolve the origin ASN of an A/AAAA answer via Team Cymru's DNS service.
@@ -158,48 +127,6 @@ async function enrichAddresses(input, mode, asNameCache) {
   return input
 }
 
-function formatASN(asn) {
-  if (!asn) return ""
-  const label = asn.name ? `AS${asn.asn} ${asn.name}` : `AS${asn.asn}`
-  return ` [${label}${asn.prefix ? ` · ${asn.prefix}` : ""}]`
-}
-
-function convertTTL(seconds) {
-  switch (true) {
-    case seconds < 60:
-      return `${seconds} sec`
-    case seconds < 3600:
-      return `${Math.round((seconds / 60) * 10) / 10} min`
-    case seconds < 86400:
-      return `${Math.round((seconds / 60 / 60) * 10) / 10} h`
-    default:
-      return `${Math.round((seconds / 60 / 60 / 24) * 10) / 10} d`
-  }
-}
-
-function formatData(input) {
-  let data = []
-  if (input.Answer && input.Answer.length > 0) {
-    if (input.Question[0].type === 1 || input.Question[0].type === 28) {
-      data.push({
-        type: "hostname",
-        name: input.Answer[0].name,
-        ttl: "",
-        data: ""
-      })
-    }
-    input.Answer.forEach(answer => {
-      data.push({
-        type: translateType(answer.type),
-        name: "",
-        ttl: convertTTL(answer.TTL),
-        data: answer.data + (answer.ptr ? ` = ${answer.ptr}` : "") + formatASN(answer.asn)
-      })
-    })
-  }
-  return data
-}
-
 async function fetchDns(name, type, mode) {
   if (mode === 'recursive') {
     return recursiveResolve(name, type)
@@ -222,30 +149,38 @@ app.http('dns', {
     const rawDomain = searchParams.get('domain')
 
     if (!rawDomain) {
-      return new Response(JSON.stringify({ error: 'domain parameter is required' }), {
-        status: 400,
-        headers: { 'Content-Type': 'application/json' }
-      })
+      return jsonResponse(400, { error: 'domain parameter is required' })
     }
 
     const domain = validateDomain(rawDomain)
     if (!domain) {
-      return new Response(JSON.stringify({ error: 'invalid domain' }), {
-        status: 400,
-        headers: { 'Content-Type': 'application/json' }
-      })
+      return jsonResponse(400, { error: 'invalid domain' })
     }
 
     const mode = parseResolverMode(searchParams.get('resolver'))
 
-    // Diagnostic endpoint: trace the recursive DNSSEC validation chain.
     if (searchParams.get('debug') === 'dnssec') {
-      const { diagnose } = require('./recursiveResolver')
+      if (!DNSSEC_DEBUG_ENABLED) {
+        return jsonResponse(404, { error: 'not found' })
+      }
+      const limit = dnsLimiter.take(clientKey(request), RECURSIVE_COST)
+      if (!limit.allowed) return tooManyRequests(limit.retryAfterSeconds, true)
       const result = await diagnose(domain, 'A')
-      return Response.json({ domain, ...result })
+      return jsonResponse(200, { domain, ...result })
     }
 
+    const limit = dnsLimiter.take(clientKey(request), mode === 'recursive' ? RECURSIVE_COST : 1)
+    if (!limit.allowed) return tooManyRequests(limit.retryAfterSeconds, true)
+
     try {
+      // In recursive mode, walk the delegation chain once up front so the
+      // parallel queries below start from the domain's own name servers
+      // instead of each one walking down from the root separately.
+      let nsPrefetch = null
+      if (mode === 'recursive') {
+        nsPrefetch = await fetchDns(domain, 'NS', mode)
+      }
+
       // Fetch all DNS record types in parallel
       const [aResult, aaaaResult, wwwAResult, wwwAAAAResult, mailAResult, mailAAAAResult, mxResult, txtResult, nsResult] = await Promise.all([
         fetchDns(domain, 'A', mode),
@@ -256,8 +191,23 @@ app.http('dns', {
         fetchDns(`mail.${domain}`, 'AAAA', mode),
         fetchDns(domain, 'MX', mode),
         fetchDns(domain, 'TXT', mode),
-        fetchDns(domain, 'NS', mode),
+        nsPrefetch || fetchDns(domain, 'NS', mode),
       ])
+
+      // NXDOMAIN applies to the name regardless of record type, so the A
+      // query's status speaks for the whole domain.
+      if (aResult.Status === RCODE.NXDOMAIN) {
+        return jsonResponse(404, {
+          error: 'nxdomain',
+          message: `${domain} does not exist (NXDOMAIN).`
+        }, CACHE_OK)
+      }
+      if (aResult.Status === RCODE.SERVFAIL) {
+        return jsonResponse(502, {
+          error: 'servfail',
+          message: `The DNS servers for ${domain} failed to answer (SERVFAIL). This often means its DNSSEC setup is broken or its name servers are unreachable.`
+        })
+      }
 
       // Fetch PTR and ASN info in parallel for results that have IP addresses
       const asNameCache = new Map()
@@ -274,7 +224,7 @@ app.http('dns', {
         type: "DNSSEC",
         name: "",
         ttl: "",
-        data: aResult.AD.toString()
+        data: String(Boolean(aResult.AD))
       }]
 
       dnsData = dnsData.concat(
@@ -289,13 +239,10 @@ app.http('dns', {
         formatData(nsResult),
       )
 
-      return Response.json(dnsData)
+      return jsonResponse(200, dnsData, CACHE_OK)
     } catch (error) {
       context.log(`DNS lookup error for domain "${domain}":`, error.message)
-      return new Response(JSON.stringify({ error: 'DNS lookup failed' }), {
-        status: 500,
-        headers: { 'Content-Type': 'application/json' }
-      })
+      return jsonResponse(500, { error: 'DNS lookup failed' })
     }
   }
 });
@@ -316,6 +263,9 @@ app.http('whois', {
       return new Response('invalid domain', { status: 400 })
     }
 
+    const limit = whoisLimiter.take(clientKey(request))
+    if (!limit.allowed) return tooManyRequests(limit.retryAfterSeconds, false)
+
     try {
       const whoiser = require('whoiser')
       const whoisResponse = await whoiser(registrableDomain, { raw: true, timeout: REQUEST_TIMEOUT_MS })
@@ -325,10 +275,10 @@ app.http('whois', {
         responseText += whoisResponse[part].__raw
       }
 
-      return new Response(responseText)
+      return new Response(responseText, { headers: { 'Cache-Control': CACHE_OK } })
     } catch (error) {
       context.log(`WHOIS lookup error for domain "${registrableDomain}":`, error.message)
-      return new Response('WHOIS lookup failed', { status: 500 })
+      return new Response('WHOIS lookup failed', { status: 500, headers: { 'Cache-Control': CACHE_NONE } })
     }
   }
 });

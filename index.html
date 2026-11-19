@@ -631,12 +631,22 @@
                     // Fetch DNS and WHOIS data in parallel so a slow or failed
                     // lookup on one doesn't block or hide the other.
                     const [dnsResult, whoisResult] = await Promise.allSettled([
-                        fetch(dnsUrl).then(r => {
-                            if (!r.ok) throw new Error(`DNS lookup failed: ${r.status}`);
+                        fetch(dnsUrl).then(async r => {
+                            if (!r.ok) {
+                                // The API explains NXDOMAIN, SERVFAIL and rate limiting in `message`.
+                                const body = await r.json().catch(() => ({}));
+                                const err = new Error(`DNS lookup failed: ${r.status}`);
+                                err.userMessage = body.message;
+                                throw err;
+                            }
                             return r.json();
                         }),
-                        fetch(`/api/whois?domain=${encodeURIComponent(cleanDomain)}`).then(r => {
-                            if (!r.ok) throw new Error(`WHOIS lookup failed: ${r.status}`);
+                        fetch(`/api/whois?domain=${encodeURIComponent(cleanDomain)}`).then(async r => {
+                            if (!r.ok) {
+                                const err = new Error(`WHOIS lookup failed: ${r.status}`);
+                                if (r.status === 429) err.userMessage = await r.text();
+                                throw err;
+                            }
                             return r.text();
                         })
                     ]);
@@ -649,10 +659,12 @@
                             '<div class="empty-state"><div class="empty-state-icon">📭</div><p>No DNS records found</p></div>';
                     } else {
                         console.error('Error fetching DNS data:', dnsResult.reason);
+                        const message = dnsResult.reason.userMessage ||
+                            "Error loading DNS data. Please check the domain name and try again.";
                         document.getElementById("dns").innerHTML = `
                             <div class="empty-state">
                                 <div class="empty-state-icon">⚠️</div>
-                                <p>Error loading DNS data. Please check the domain name and try again.</p>
+                                <p>${escapeHtml(message)}</p>
                             </div>
                         `;
                     }
@@ -662,7 +674,8 @@
                         document.getElementById("whois").textContent = whoisResult.value || "No WHOIS information available.";
                     } else {
                         console.error('Error fetching WHOIS data:', whoisResult.reason);
-                        document.getElementById("whois").textContent = "Error loading WHOIS data.";
+                        document.getElementById("whois").textContent =
+                            whoisResult.reason.userMessage || "Error loading WHOIS data.";
                     }
                 } finally {
                     hideLoading();

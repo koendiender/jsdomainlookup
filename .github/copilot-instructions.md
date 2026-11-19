@@ -24,8 +24,12 @@ Always reference these instructions first and fallback to search or bash command
 - **API Only**: `cd api && func start --port 7071` (if you need to debug API separately)
 
 ### Testing
-- No automated tests exist in this repository
-- **Manual Testing Required**: Always test domain lookup functionality after making changes
+- **Automated tests**: `cd api && npm test` runs the `node:test` suite in `api/test/` (offline, ~1 second). CI runs it before every deploy.
+  - `dnssec.test.js` -- signature/DS/trust-anchor checks with freshly generated keys
+  - `recursiveResolver.test.js` -- the resolver against a fake signed root -> com -> example.com tree (`test/helpers/signedZones.js`)
+  - `lookup.test.js` -- the HTTP handlers with a stubbed Cloudflare DoH `fetch`
+  - `lib.test.js` -- caching, rate limiting and formatting helpers in `api/src/lib/`
+- **Manual Testing**: Also test domain lookup functionality after making UI changes
   1. Start the application: `swa start . --api-location api --port 4280`
   2. Open http://localhost:4280 in browser
   3. Enter a test domain (e.g., "example.com") in the input field
@@ -35,11 +39,13 @@ Always reference these instructions first and fallback to search or bash command
 - **API Testing**: Use curl to test endpoints directly:
   - `curl "http://localhost:4280/api/dns?domain=example.com"` -- returns JSON (takes ~1 second)
   - `curl "http://localhost:4280/api/whois?domain=example.com"` -- returns plain text (takes ~0.5 seconds)
+  - `curl "http://localhost:4280/api/dns?domain=example.com&debug=dnssec"` -- DNSSEC chain trace; only served when the `ENABLE_DNSSEC_DEBUG=true` app setting is set
+  - Requests are rate limited per client IP (per Functions instance): 30 DNS units/min (recursive lookups cost 3) and 20 WHOIS lookups/min
 
 ### Validation
 - **Always validate changes manually** using the testing steps above
 - **Always test complete user workflow**: Enter domain → Click search → Verify results display
-- No linting or automated validation tools are configured
+- No linting tools are configured
 - CI validation happens automatically via Azure Static Web Apps deployment on push to main
 
 ## Repository Structure
@@ -104,7 +110,6 @@ Lifecycle scripts included in api@1.0.0:
 ### Important Constraints
 - **Node.js Version**: API requires Node.js 18+ (package.json specifies "engines": {"node": "^18.0"})
 - **No Build Process**: Frontend is vanilla HTML/JS - no compilation or bundling required
-- **No Test Infrastructure**: Repository has no automated testing setup
 - **No Linting**: No ESLint, Prettier, or other code quality tools configured
 
 ### Making Changes
