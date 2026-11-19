@@ -103,3 +103,11 @@ test('the delegation cache is size-bounded', () => {
   for (let i = 0; i < cache.maxEntries + 50; i++) cache.set(`z${i}.com`, ['10.9.9.9'], 60_000);
   assert.equal(cache.size, cache.maxEntries);
 });
+
+test('formatRecordData renders CAA records in presentation form', () => {
+  assert.equal(
+    _internal.formatRecordData({ type: 'CAA', data: { flags: 0, tag: 'issue', value: Buffer.from('letsencrypt.org') } }),
+    '0 issue "letsencrypt.org"'
+  );
+  assert.equal(_internal.TYPE_TO_INT.CAA, 257);
+});

@@ -69,14 +69,15 @@ test('clientKey picks the first forwarded address and strips ports', () => {
 
 // --- dnsFormat --------------------------------------------------------------
 
-test('validateDomain normalises valid domains and rejects junk', () => {
-  assert.equal(fmt.validateDomain('  Example.COM '), 'example.com');
-  assert.equal(fmt.validateDomain('www.example.co.uk'), 'www.example.co.uk');
-  assert.equal(fmt.validateDomain(''), null);
-  assert.equal(fmt.validateDomain('localhost'), null);
-  assert.equal(fmt.validateDomain('not a domain'), null);
-  assert.equal(fmt.validateDomain('a'.repeat(250) + '.com'), null);
-  assert.equal(fmt.validateDomain(42), null);
+test('parseHostname returns the hostname and registrable domain', () => {
+  assert.deepEqual(fmt.parseHostname('  Example.COM. '), { hostname: 'example.com', domain: 'example.com' });
+  assert.deepEqual(fmt.parseHostname('shop.example.co.uk'), { hostname: 'shop.example.co.uk', domain: 'example.co.uk' });
+  assert.equal(fmt.parseHostname(''), null);
+  assert.equal(fmt.parseHostname('localhost'), null);
+  assert.equal(fmt.parseHostname('192.0.2.1'), null);
+  assert.equal(fmt.parseHostname('not a domain'), null);
+  assert.equal(fmt.parseHostname('a'.repeat(250) + '.com'), null);
+  assert.equal(fmt.parseHostname(42), null);
 });
 
 test('reverseAddress builds in-addr.arpa / ip6.arpa style names', () => {
@@ -93,11 +94,10 @@ test('expandIPv6 fills in the zero run', () => {
   assert.equal(fmt.expandIPv6('2001:db8:1:2:3:4:5:6').length, 8);
 });
 
-test('convertTTL picks a readable unit', () => {
-  assert.equal(fmt.convertTTL(30), '30 sec');
-  assert.equal(fmt.convertTTL(300), '5 min');
-  assert.equal(fmt.convertTTL(5400), '1.5 h');
-  assert.equal(fmt.convertTTL(172800), '2 d');
+test('joinTxt joins quoted TXT strings and unescapes quotes', () => {
+  assert.equal(fmt.joinTxt('"v=spf1 include:a.example" " -all"'), 'v=spf1 include:a.example -all');
+  assert.equal(fmt.joinTxt('"say \\"hi\\""'), 'say "hi"');
+  assert.equal(fmt.joinTxt('unquoted'), 'unquoted');
 });
 
 test('parseCymruTxt splits and trims fields', () => {
@@ -107,26 +107,25 @@ test('parseCymruTxt splits and trims fields', () => {
   );
 });
 
-test('formatData adds a hostname row and PTR/ASN annotations for address answers', () => {
-  const rows = fmt.formatData({
-    Question: [{ name: 'example.com', type: 1 }],
-    Answer: [{
-      name: 'example.com', type: 1, TTL: 300, data: '192.0.2.1',
-      ptr: 'host.example.net.', asn: { asn: '64500', name: 'EXAMPLE-AS', prefix: '192.0.2.0/24' },
-    }],
-  });
-  assert.deepEqual(rows, [
-    { type: 'hostname', name: 'example.com', ttl: '', data: '' },
-    { type: 'A', name: '', ttl: '5 min', data: '192.0.2.1 = host.example.net. [AS64500 EXAMPLE-AS · 192.0.2.0/24]' },
-  ]);
+test('parseCaa reads presentation and RFC 3597 generic forms', () => {
+  assert.deepEqual(fmt.parseCaa('0 issue "letsencrypt.org"'), { flags: 0, tag: 'issue', value: 'letsencrypt.org' });
+  const hex = Buffer.concat([Buffer.from([128, 5]), Buffer.from('issueletsencrypt.org')]).toString('hex').match(/../g).join(' ');
+  assert.deepEqual(fmt.parseCaa(`\\# 22 ${hex}`), { flags: 128, tag: 'issue', value: 'letsencrypt.org' });
+  assert.equal(fmt.parseCaa('garbage'), null);
 });
 
-test('formatData leaves non-address answers as-is and handles empty results', () => {
-  const rows = fmt.formatData({
-    Question: [{ name: 'example.com', type: 15 }],
-    Answer: [{ name: 'example.com', type: 15, TTL: 3600, data: '10 mx.example.com.' }],
-  });
-  assert.deepEqual(rows, [{ type: 'MX', name: '', ttl: '1 h', data: '10 mx.example.com.' }]);
-  assert.deepEqual(fmt.formatData({ Question: [{ type: 1 }], Answer: [] }), []);
-  assert.deepEqual(fmt.formatData({ Question: [{ type: 1 }] }), []);
+test('recordsOf converts answers, optionally dropping the CNAME chain', () => {
+  const result = {
+    Answer: [
+      { name: 'www.example.com.', type: 5, TTL: 60, data: 'example.com.' },
+      { name: 'example.com', type: 16, TTL: 300, data: '"a" "b"' },
+    ],
+  };
+  assert.deepEqual(fmt.recordsOf(result), [
+    { type: 'CNAME', name: 'www.example.com', ttl: 60, value: 'example.com.' },
+    { type: 'TXT', name: 'example.com', ttl: 300, value: 'ab' },
+  ]);
+  assert.deepEqual(fmt.recordsOf(result, 'TXT').map((r) => r.type), ['TXT']);
+  assert.deepEqual(fmt.recordsOf({}), []);
+  assert.equal(fmt.typeName(99), 'TYPE99');
 });

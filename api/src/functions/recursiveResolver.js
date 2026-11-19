@@ -50,7 +50,7 @@ const ROOT_SERVERS = [
 
 // Map dns-packet's string record types to the numeric codes used by the
 // Cloudflare/Google DoH JSON shape the rest of the app expects.
-const TYPE_TO_INT = { A: 1, NS: 2, CNAME: 5, SOA: 6, PTR: 12, MX: 15, TXT: 16, AAAA: 28 };
+const TYPE_TO_INT = { A: 1, NS: 2, CNAME: 5, SOA: 6, PTR: 12, MX: 15, TXT: 16, AAAA: 28, CAA: 257 };
 
 // Short-lived, process-wide caches so multiple queries for the same domain
 // (A, AAAA, MX, TXT, NS, PTR ...) can reuse the delegation chain we already
@@ -476,6 +476,10 @@ function formatRecordData(record) {
     case 'CNAME':
     case 'PTR':
       return ensureTrailingDot(record.data);
+    case 'CAA': {
+      const value = Buffer.isBuffer(record.data.value) ? record.data.value.toString('utf8') : String(record.data.value);
+      return `${record.data.flags} ${record.data.tag} "${value}"`;
+    }
     default:
       return String(record.data);
   }
