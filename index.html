@@ -259,6 +259,7 @@
 				display: inline-block;
 				padding: 0.125rem 0.625rem;
 				border-radius: 999px;
+				white-space: nowrap;
 				font-size: 0.8125rem;
 				font-weight: 600;
 			}
@@ -415,13 +416,164 @@
 				opacity: 1;
 				transform: translateY(0);
 			}
+
+			/* Right-hand column: registration, checks and raw WHOIS stacked */
+			.side-column {
+				display: flex;
+				flex-direction: column;
+				gap: 2rem;
+				min-width: 0;
+			}
+
+			.result-card[hidden] {
+				display: none;
+			}
+
+			.panel-note {
+				color: var(--text-secondary);
+				font-size: 0.875rem;
+			}
+
+			.panel-loading {
+				animation: pulse 1.5s ease-in-out infinite;
+			}
+
+			.panel-note a {
+				color: var(--primary-color);
+			}
+
+			.muted {
+				color: var(--text-secondary);
+				font-size: 0.8125rem;
+			}
+
+			.status-badge.warn {
+				background: #fef3c7;
+				color: #92400e;
+			}
+
+			.status-badge.info {
+				background: #e0e7ff;
+				color: #3730a3;
+			}
+
+			/* Registration facts */
+			.facts {
+				display: grid;
+				grid-template-columns: max-content minmax(0, 1fr);
+				gap: 0.5rem 1.25rem;
+				margin-bottom: 1rem;
+			}
+
+			.facts dt {
+				color: var(--text-secondary);
+				font-size: 0.875rem;
+			}
+
+			.facts dd {
+				overflow-wrap: anywhere;
+			}
+
+			.tag {
+				display: inline-block;
+				margin: 0 0.25rem 0.25rem 0;
+				padding: 0 0.5rem;
+				border-radius: 0.25rem;
+				background: var(--background-color);
+				border: 1px solid var(--border-color);
+				font-size: 0.8125rem;
+			}
+
+			/* Email & security checks */
+			.check-list {
+				list-style: none;
+			}
+
+			.check {
+				padding: 0.75rem 0;
+				border-bottom: 1px solid var(--border-color);
+			}
+
+			.check:first-child {
+				padding-top: 0;
+			}
+
+			.check:last-child {
+				border-bottom: none;
+				padding-bottom: 0;
+			}
+
+			.check-head {
+				display: flex;
+				justify-content: space-between;
+				align-items: center;
+				gap: 0.75rem;
+			}
+
+			.check-title {
+				font-weight: 600;
+			}
+
+			.check-summary {
+				margin-top: 0.25rem;
+				font-size: 0.9375rem;
+			}
+
+			.check-notes {
+				margin: 0.25rem 0 0 1.25rem;
+				font-size: 0.8125rem;
+				color: var(--text-secondary);
+			}
+
+			.check-records {
+				margin-top: 0.5rem;
+				padding: 0.5rem 0.75rem;
+				background: var(--background-color);
+				border-radius: 0.25rem;
+				overflow-wrap: anywhere;
+			}
+
+			.check-records .record-value {
+				font-size: 0.8125rem;
+			}
+
+			/* Collapsible raw WHOIS */
+			.whois-details > summary {
+				cursor: pointer;
+				list-style: none;
+				border-bottom: none;
+			}
+
+			.whois-details > summary::-webkit-details-marker {
+				display: none;
+			}
+
+			.whois-details > summary::after {
+				content: "▸";
+				float: right;
+				color: var(--text-secondary);
+			}
+
+			.whois-details[open] > summary {
+				border-bottom: 1px solid var(--border-color);
+			}
+
+			.whois-details[open] > summary::after {
+				content: "▾";
+			}
+
+			@media (max-width: 768px) {
+				.side-column {
+					gap: 1rem;
+				}
+			}
 		</style>
 	</head>
 	<body>
 		<div class="container">
 			<header class="header">
 				<h1>Domain Lookup Tool</h1>
-				<p>Get comprehensive DNS records and WHOIS information for any domain name</p>
+				<p>DNS records, email security checks and registration details for any domain or hostname</p>
 			</header>
 
 			<section class="search-section">
@@ -432,7 +584,7 @@
 						name="domain" 
 						id="domain" 
 						value="" 
-						placeholder="Enter domain name (e.g., example.com)"
+						placeholder="Enter a domain or hostname (e.g., example.com)"
 						autocomplete="off" 
 						autocorrect="off" 
 						autocapitalize="off" 
@@ -469,12 +621,32 @@
 					</div>
 				</div>
 
-				<div class="result-card">
-					<div class="result-header">
-						ℹ️ WHOIS Information
+				<div class="side-column">
+					<div class="result-card" id="registrationCard">
+						<div class="result-header">
+							🏷️ Registration
+						</div>
+						<div class="result-content">
+							<div id="registration"><p class="panel-note">Registration details appear here.</p></div>
+						</div>
 					</div>
-					<div class="result-content">
-						<div id="whois" class="whois-content">No WHOIS information available. Enter a domain name to get started.</div>
+
+					<div class="result-card">
+						<div class="result-header">
+							🛡️ Email &amp; Security
+						</div>
+						<div class="result-content">
+							<div id="checks"><p class="panel-note">Email and certificate checks appear here.</p></div>
+						</div>
+					</div>
+
+					<div class="result-card">
+						<details class="whois-details" id="whoisDetails">
+							<summary class="result-header">ℹ️ Raw WHOIS</summary>
+							<div class="result-content">
+								<div id="whois" class="whois-content">No WHOIS information available. Enter a domain name to get started.</div>
+							</div>
+						</details>
 					</div>
 				</div>
 			</div>
@@ -494,89 +666,9 @@
 				border: 0;
 			}
 		</style>
+
         <script>
-            function createTableFromDnsData(dnsData) {
-                // Sections: DNSSEC, then one per queried hostname (A/AAAA and
-                // any CNAMEs in their answers), then MX / TXT / NS. Consecutive
-                // records belonging to the same section share one header.
-                let html = "";
-                let lastKey = null;
-                let host = null; // current hostname section, if any
-                let seen = new Set();
-
-                for (const record of dnsData) {
-                    if (record.type === "hostname") {
-                        host = record.name.replace(/\.$/, "");
-                        continue;
-                    }
-                    let group;
-                    if (record.type === "DNSSEC") {
-                        group = "dnssec";
-                    } else if (["MX", "TXT", "NS"].includes(record.type)) {
-                        host = null;
-                        group = record.type.toLowerCase();
-                    } else if (host) {
-                        group = host.startsWith("www.") ? "www" : host.startsWith("mail.") ? "mail" : "domain";
-                    } else {
-                        group = "other";
-                    }
-
-                    const key = group + "|" + (host || "");
-                    if (key !== lastKey) seen = new Set();
-                    // A and AAAA lookups both return the same CNAME chain;
-                    // show each record only once per section.
-                    const recordId = record.type + "|" + record.data;
-                    if (seen.has(recordId)) continue;
-                    seen.add(recordId);
-                    if (key !== lastKey) {
-                        const hostLabel = host ? `<span class="group-host">${escapeHtml(host)}</span>` : "";
-                        html += `<tr class="dns-group-header"><td colspan="3">${getGroupDisplayName(group)}${hostLabel}</td></tr>`;
-                        lastKey = key;
-                    }
-                    html += renderRecord(record);
-                }
-                return html;
-            }
-
-            function renderRecord(record) {
-                if (record.type === "DNSSEC") {
-                    const on = record.data === "true";
-                    const badge = `<span class="status-badge ${on ? "ok" : "bad"}">${on ? "✓ Signed &amp; validated" : "✗ Not validated"}</span>`;
-                    return `<tr><td><span class="record-type">DNSSEC</span></td><td></td><td>${badge}</td></tr>`;
-                }
-
-                let value = escapeHtml(record.data);
-                let meta = "";
-                if (record.type === "A" || record.type === "AAAA") {
-                    // API format: "<ip>[ = <ptr>][ [AS<n> <name>[ · <prefix>]]]"
-                    const m = record.data.match(/^(\S+)(?: = (\S+))?(?: \[(.+?)(?: · ([^\]]+))?\])?$/);
-                    if (m) {
-                        value = escapeHtml(m[1]);
-                        const parts = [];
-                        if (m[2]) parts.push(`<span>↩ ${escapeHtml(m[2])}</span>`);
-                        if (m[3]) parts.push(`<span class="asn">${escapeHtml(m[3])}</span>`);
-                        if (m[4]) parts.push(`<span class="prefix">${escapeHtml(m[4])}</span>`);
-                        if (parts.length) meta = `<div class="record-meta">${parts.join("")}</div>`;
-                    }
-                }
-                return `<tr><td><span class="record-type">${escapeHtml(record.type)}</span></td>` +
-                    `<td>${escapeHtml(record.ttl)}</td>` +
-                    `<td><div class="record-value">${value}</div>${meta}</td></tr>`;
-            }
-
-            function getGroupDisplayName(groupType) {
-                const names = {
-                    'dnssec': '🔒 DNSSEC Status',
-                    'domain': '🌐 Domain',
-                    'www': '🌍 WWW',
-                    'mail': '📧 Mail',
-                    'mx': '📮 Mail Exchange (MX)',
-                    'txt': '📝 Text Records (TXT)',
-                    'ns': '🗄️ Name Servers (NS)',
-                    'other': '📋 Other Records'
-                };
-                return names[groupType] || '📋 DNS Records';
-            }
+            // --- Formatting helpers ------------------------------------------
 
             function escapeHtml(text) {
                 const map = {
@@ -586,129 +678,304 @@
                     '"': '&quot;',
                     "'": '&#039;'
                 };
-                return text.replace(/[&<>"']/g, function(m) { return map[m]; });
+                return String(text ?? "").replace(/[&<>"']/g, function(m) { return map[m]; });
             }
-            
+
+            function formatTTL(seconds) {
+                if (typeof seconds !== "number") return "";
+                if (seconds < 60) return `${seconds} sec`;
+                if (seconds < 3600) return `${Math.round((seconds / 60) * 10) / 10} min`;
+                if (seconds < 86400) return `${Math.round((seconds / 3600) * 10) / 10} h`;
+                return `${Math.round((seconds / 86400) * 10) / 10} d`;
+            }
+
+            function formatDate(iso) {
+                if (!iso) return "—";
+                const d = new Date(iso);
+                if (isNaN(d)) return escapeHtml(iso);
+                return d.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+            }
+
+            function emptyState(icon, message) {
+                return `<div class="empty-state"><div class="empty-state-icon">${icon}</div><p>${escapeHtml(message)}</p></div>`;
+            }
+
+            function loadingState(what) {
+                return `<p class="panel-note panel-loading">Loading ${escapeHtml(what)}…</p>`;
+            }
+
+            // Turn a user's input into a bare hostname: drop the scheme,
+            // credentials, path, query, port and trailing dot.
+            function cleanHostname(input) {
+                let host = input.trim().toLowerCase().replace(/^[a-z][a-z0-9+.-]*:\/\//, "");
+                host = host.split(/[/?#]/)[0];
+                host = host.replace(/^[^@]*@/, "").replace(/:\d+$/, "").replace(/\.$/, "");
+                return host;
+            }
+
+            // --- DNS panel ---------------------------------------------------
+
+            const HOST_LABELS = {
+                query: "🔎 Hostname",
+                domain: "🌐 Domain",
+                www: "🌍 WWW",
+                mail: "📧 Mail",
+            };
+
+            function groupHeader(title, host) {
+                const hostLabel = host ? `<span class="group-host">${escapeHtml(host)}</span>` : "";
+                return `<tr class="dns-group-header"><td colspan="3">${title}${hostLabel}</td></tr>`;
+            }
+
+            function renderRecord(record) {
+                const meta = [];
+                if (record.type === "CNAME") meta.push(`<span>${escapeHtml(record.name)} is an alias</span>`);
+                if (record.ptr) meta.push(`<span>↩ ${escapeHtml(record.ptr)}</span>`);
+                if (record.asn) {
+                    const label = record.asn.name ? `AS${record.asn.number} ${record.asn.name}` : `AS${record.asn.number}`;
+                    meta.push(`<span class="asn">${escapeHtml(label)}</span>`);
+                    if (record.asn.prefix) meta.push(`<span class="prefix">${escapeHtml(record.asn.prefix)}</span>`);
+                }
+                return `<tr><td><span class="record-type">${escapeHtml(record.type)}</span></td>` +
+                    `<td>${escapeHtml(formatTTL(record.ttl))}</td>` +
+                    `<td><div class="record-value">${escapeHtml(record.value)}</div>` +
+                    (meta.length ? `<div class="record-meta">${meta.join("")}</div>` : "") +
+                    `</td></tr>`;
+            }
+
+            function renderDns(data) {
+                let html = groupHeader("🔒 DNSSEC Status");
+                const badge = data.dnssec
+                    ? `<span class="status-badge ok">✓ Signed &amp; validated</span>`
+                    : `<span class="status-badge bad">✗ Not validated</span>`;
+                html += `<tr><td><span class="record-type">DNSSEC</span></td><td></td><td>${badge}</td></tr>`;
+
+                for (const host of data.hosts) {
+                    // Skip the usual www/mail hosts when they simply don't exist.
+                    if (!host.records.length && host.role !== "query" && host.role !== "domain") continue;
+                    html += groupHeader(HOST_LABELS[host.role] || "📋 Host", host.name);
+                    if (host.records.length) {
+                        html += host.records.map(renderRecord).join("");
+                    } else {
+                        const why = host.status === "NXDOMAIN" ? "This name does not exist." : "No address records.";
+                        html += `<tr><td colspan="3" class="panel-note">${why}</td></tr>`;
+                    }
+                }
+
+                const sections = [
+                    ["📮 Mail Exchange (MX)", data.mx],
+                    ["📝 Text Records (TXT)", data.txt],
+                    ["🗄️ Name Servers (NS)", data.ns],
+                ];
+                for (const [title, records] of sections) {
+                    if (!records.length) continue;
+                    html += groupHeader(title) + records.map(renderRecord).join("");
+                }
+                return `<table class="dns-table">${html}</table>`;
+            }
+
+            // --- Registration (RDAP) panel -----------------------------------
+
+            function renderRegistration(data) {
+                let expiry = formatDate(data.expires);
+                if (typeof data.expiresInDays === "number") {
+                    const days = data.expiresInDays;
+                    const cls = days < 0 ? "bad" : days < 30 ? "warn" : "ok";
+                    const text = days < 0 ? "expired" : days === 0 ? "today" : `in ${days} day${days === 1 ? "" : "s"}`;
+                    expiry += ` <span class="status-badge ${cls}">${text}</span>`;
+                }
+                const registrar = data.registrar
+                    ? escapeHtml(data.registrar.name || "—") +
+                        (data.registrar.ianaId ? ` <span class="muted">(IANA ID ${escapeHtml(data.registrar.ianaId)})</span>` : "")
+                    : "—";
+                const dnssec = data.dnssec === null ? "—" : data.dnssec ? "Signed delegation" : "Unsigned";
+                const rows = [
+                    ["Registrar", registrar],
+                    ["Registered", formatDate(data.created)],
+                    ["Updated", formatDate(data.updated)],
+                    ["Expires", expiry],
+                    ["Status", data.status.length
+                        ? data.status.map(s => `<span class="tag">${escapeHtml(s)}</span>`).join(" ")
+                        : "—"],
+                    ["Name servers", data.nameservers.length
+                        ? data.nameservers.map(n => `<div class="record-value">${escapeHtml(n)}</div>`).join("")
+                        : "—"],
+                    ["DNSSEC", dnssec],
+                ];
+                return `<dl class="facts">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>` +
+                    `<p class="panel-note">Source: <a href="${escapeHtml(data.source)}" target="_blank" rel="noopener">registry RDAP</a></p>`;
+            }
+
+            // --- Email & security panel --------------------------------------
+
+            const CHECK_BADGES = {
+                pass: ["ok", "✓ Pass"],
+                warn: ["warn", "! Warning"],
+                fail: ["bad", "✗ Fail"],
+                info: ["info", "i Info"],
+            };
+
+            function renderChecks(data) {
+                return `<ul class="check-list">` + data.checks.map(c => {
+                    const [cls, label] = CHECK_BADGES[c.status] || CHECK_BADGES.info;
+                    const notes = c.notes.map(n => `<li>${escapeHtml(n)}</li>`).join("");
+                    const records = c.records.map(r => `<div class="record-value">${escapeHtml(r)}</div>`).join("");
+                    return `<li class="check">
+                        <div class="check-head"><span class="check-title">${escapeHtml(c.title)}</span>` +
+                        `<span class="status-badge ${cls}">${label}</span></div>
+                        <p class="check-summary">${escapeHtml(c.summary)}</p>` +
+                        (notes ? `<ul class="check-notes">${notes}</ul>` : "") +
+                        (records ? `<div class="check-records">${records}</div>` : "") +
+                    `</li>`;
+                }).join("") + `</ul>`;
+            }
+
+            // --- Fetching ----------------------------------------------------
+
+            // Fetch JSON; on an error status, throw with the API's explanation
+            // (NXDOMAIN, SERVFAIL, rate limiting...) attached as userMessage.
+            async function fetchJson(url, signal) {
+                const r = await fetch(url, { signal });
+                if (!r.ok) {
+                    const body = await r.json().catch(() => ({}));
+                    const err = new Error(`${url} failed: ${r.status}`);
+                    err.status = r.status;
+                    err.code = body.error;
+                    err.userMessage = body.message;
+                    throw err;
+                }
+                return r.json();
+            }
+
+            async function fetchText(url, signal) {
+                const r = await fetch(url, { signal });
+                if (!r.ok) {
+                    const err = new Error(`${url} failed: ${r.status}`);
+                    if (r.status === 429) err.userMessage = await r.text();
+                    throw err;
+                }
+                return r.text();
+            }
+
+            // Run one panel's request and render it into `elementId` when it
+            // arrives, unless a newer lookup has started in the meantime.
+            async function loadPanel(elementId, request, render, onError, controller) {
+                const el = document.getElementById(elementId);
+                try {
+                    const data = await request();
+                    if (controller.signal.aborted) return;
+                    render(el, data);
+                } catch (error) {
+                    if (controller.signal.aborted || error.name === "AbortError") return;
+                    console.error(`Error loading ${elementId}:`, error);
+                    onError(el, error);
+                }
+            }
+
+            let currentLookup = null;
+
             function showLoading() {
                 document.getElementById("loadingText").classList.add("show");
-                document.getElementById("resultsContainer").classList.remove("show");
+                document.getElementById("resultsContainer").classList.add("show");
             }
 
             function hideLoading() {
                 document.getElementById("loadingText").classList.remove("show");
-                document.getElementById("resultsContainer").classList.add("show");
             }
 
-            async function lookup() {
+            // Look up whatever is in the input. `push` adds a history entry;
+            // it's false when restoring a lookup from the URL (load/back/forward).
+            async function lookup(push = true) {
                 const domainInput = document.getElementById("domain");
-                const domain = domainInput.value.trim();
-                
-                if (!domain) {
+                const hostname = cleanHostname(domainInput.value);
+
+                if (!hostname) {
                     domainInput.focus();
                     return;
                 }
+                domainInput.value = hostname;
 
-                showLoading();
-                
-                // Clean up domain input
-                domainInput.value = domain
-                    .replace(/^https?:\/\//, "")
-                    .replace(/^www\./, "")
-                    .replace(/[/:]/g, "")
-                    .toLowerCase();
-                
-                const cleanDomain = domainInput.value;
-                window.history.pushState({}, cleanDomain, `/${cleanDomain}`);
+                // Cancel the previous lookup so its slower responses can't
+                // overwrite this one's results.
+                if (currentLookup) currentLookup.abort();
+                const controller = new AbortController();
+                currentLookup = controller;
+                const signal = controller.signal;
+
+                const path = `/${hostname}`;
+                if (push && window.location.pathname !== path) {
+                    window.history.pushState({ hostname }, hostname, path);
+                }
+                document.title = `${hostname} – Domain Lookup Tool`;
 
                 // When enabled, ask the API to perform the recursion itself
                 // (walking the DNS tree from the root servers) instead of
                 // relying on Cloudflare's DNS-over-HTTPS resolver.
                 const useRecursive = document.getElementById("recursiveResolver").checked;
-                const dnsUrl = `/api/dns?domain=${encodeURIComponent(cleanDomain)}` +
-                    (useRecursive ? "&resolver=recursive" : "");
+                const q = `domain=${encodeURIComponent(hostname)}` + (useRecursive ? "&resolver=recursive" : "");
 
-                try {
-                    // Fetch DNS and WHOIS data in parallel so a slow or failed
-                    // lookup on one doesn't block or hide the other.
-                    const [dnsResult, whoisResult] = await Promise.allSettled([
-                        fetch(dnsUrl).then(async r => {
-                            if (!r.ok) {
-                                // The API explains NXDOMAIN, SERVFAIL and rate limiting in `message`.
-                                const body = await r.json().catch(() => ({}));
-                                const err = new Error(`DNS lookup failed: ${r.status}`);
-                                err.userMessage = body.message;
-                                throw err;
+                document.getElementById("dns").innerHTML = loadingState("DNS records");
+                document.getElementById("registration").innerHTML = loadingState("registration details");
+                document.getElementById("checks").innerHTML = loadingState("checks");
+                document.getElementById("whois").textContent = "Loading WHOIS…";
+                document.getElementById("registrationCard").hidden = false;
+                showLoading();
+
+                // Each panel loads and renders independently, so a slow or
+                // failed lookup doesn't block or hide the others.
+                await Promise.all([
+                    loadPanel("dns", () => fetchJson(`/api/dns?${q}`, signal),
+                        (el, data) => { el.innerHTML = renderDns(data); },
+                        (el, err) => { el.innerHTML = emptyState("⚠️", err.userMessage ||
+                            "Error loading DNS data. Please check the domain name and try again."); },
+                        controller),
+                    loadPanel("checks", () => fetchJson(`/api/checks?${q}`, signal),
+                        (el, data) => { el.innerHTML = renderChecks(data); },
+                        (el, err) => { el.innerHTML = `<p class="panel-note">${escapeHtml(err.userMessage || "Could not run the checks.")}</p>`; },
+                        controller),
+                    loadPanel("registration", () => fetchJson(`/api/rdap?domain=${encodeURIComponent(hostname)}`, signal),
+                        (el, data) => { el.innerHTML = renderRegistration(data); },
+                        (el, err) => {
+                            if (err.code === "unsupported_tld") {
+                                // No RDAP for this TLD: the raw WHOIS below is all there is.
+                                document.getElementById("registrationCard").hidden = true;
+                                document.getElementById("whoisDetails").open = true;
+                                return;
                             }
-                            return r.json();
-                        }),
-                        fetch(`/api/whois?domain=${encodeURIComponent(cleanDomain)}`).then(async r => {
-                            if (!r.ok) {
-                                const err = new Error(`WHOIS lookup failed: ${r.status}`);
-                                if (r.status === 429) err.userMessage = await r.text();
-                                throw err;
-                            }
-                            return r.text();
-                        })
-                    ]);
+                            el.innerHTML = `<p class="panel-note">${escapeHtml(err.userMessage || "Registration details are unavailable.")}</p>`;
+                        },
+                        controller),
+                    loadPanel("whois", () => fetchText(`/api/whois?domain=${encodeURIComponent(hostname)}`, signal),
+                        (el, text) => { el.textContent = text || "No WHOIS information available."; },
+                        (el, err) => { el.textContent = err.userMessage || "Error loading WHOIS data."; },
+                        controller),
+                ]);
 
-                    // Render DNS panel
-                    if (dnsResult.status === "fulfilled") {
-                        const dnsTable = createTableFromDnsData(dnsResult.value);
-                        document.getElementById("dns").innerHTML = dnsTable ?
-                            `<table class="dns-table">${dnsTable}</table>` :
-                            '<div class="empty-state"><div class="empty-state-icon">📭</div><p>No DNS records found</p></div>';
-                    } else {
-                        console.error('Error fetching DNS data:', dnsResult.reason);
-                        const message = dnsResult.reason.userMessage ||
-                            "Error loading DNS data. Please check the domain name and try again.";
-                        document.getElementById("dns").innerHTML = `
-                            <div class="empty-state">
-                                <div class="empty-state-icon">⚠️</div>
-                                <p>${escapeHtml(message)}</p>
-                            </div>
-                        `;
-                    }
+                if (currentLookup === controller) hideLoading();
+            }
 
-                    // Render WHOIS panel
-                    if (whoisResult.status === "fulfilled") {
-                        document.getElementById("whois").textContent = whoisResult.value || "No WHOIS information available.";
-                    } else {
-                        console.error('Error fetching WHOIS data:', whoisResult.reason);
-                        document.getElementById("whois").textContent =
-                            whoisResult.reason.userMessage || "Error loading WHOIS data.";
-                    }
-                } finally {
+            // Look up the hostname in the current URL path, if any.
+            function lookupFromLocation() {
+                const pathDomain = decodeURIComponent(window.location.pathname.slice(1));
+                if (!pathDomain) {
+                    if (currentLookup) currentLookup.abort();
                     hideLoading();
+                    return false;
                 }
+                document.getElementById("domain").value = pathDomain;
+                lookup(false);
+                return true;
             }
 
             // Initialize event listeners
             document.addEventListener('DOMContentLoaded', function() {
                 const input = document.getElementById("domain");
-                const button = document.getElementById("button");
 
-                // Handle Enter key in input field
-                input.addEventListener("keypress", function(event) {
-                    if (event.key === "Enter") {
-                        event.preventDefault();
-                        lookup();
-                    }
-                });
-
-                // Handle form submission
-                button.addEventListener("click", function(event) {
-                    event.preventDefault();
-                    lookup();
-                });
+                // Back/forward between lookups: show the lookup for that URL.
+                window.addEventListener("popstate", lookupFromLocation);
 
                 // Auto-lookup if domain is in URL path
-                if (window.location.pathname !== "/") {
-                    const pathDomain = window.location.pathname.slice(1);
-                    if (pathDomain) {
-                        input.value = pathDomain;
-                        lookup();
-                    }
-                }
+                lookupFromLocation();
 
                 // Focus input on load
                 input.focus();

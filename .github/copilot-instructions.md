@@ -1,6 +1,6 @@
 # Domain Lookup Tool
 
-Domain Lookup Tool is a web application that provides DNS and WHOIS lookup functionality for domain names. It consists of a vanilla HTML/CSS/JavaScript frontend and an Azure Functions backend API.
+Domain Lookup Tool is a web application that shows DNS records, email/certificate security checks, RDAP registration details and raw WHOIS for a domain or hostname. It consists of a vanilla HTML/CSS/JavaScript frontend and an Azure Functions (Node.js 22) backend API, deployed as an Azure Static Web App.
 
 Always reference these instructions first and fallback to search or bash commands only when you encounter unexpected information that does not match the info here.
 
@@ -17,114 +17,81 @@ Always reference these instructions first and fallback to search or bash command
 
 ### Run the Application
 - **Development**: `cd [repo-root] && swa start . --api-location api --port 4280`
-  - Starts both frontend (static content) and backend (Azure Functions) 
+  - Starts both frontend (static content) and backend (Azure Functions)
   - Frontend available at: http://localhost:4280
-  - API endpoints available at: http://localhost:4280/api/dns and http://localhost:4280/api/whois
+  - API endpoints available under http://localhost:4280/api/
   - Startup time: 10-15 seconds. NEVER CANCEL - wait for "Azure Static Web Apps emulator started" message
 - **API Only**: `cd api && func start --port 7071` (if you need to debug API separately)
 
 ### Testing
-- **Automated tests**: `cd api && npm test` runs the `node:test` suite in `api/test/` (offline, ~1 second). CI runs it before every deploy.
+- **Automated tests**: `cd api && npm test` runs the `node:test` suite in `api/test/` (offline, ~1 second). CI runs it before every deploy, and a failure blocks the deploy.
   - `dnssec.test.js` -- signature/DS/trust-anchor checks with freshly generated keys
   - `recursiveResolver.test.js` -- the resolver against a fake signed root -> com -> example.com tree (`test/helpers/signedZones.js`)
   - `lookup.test.js` -- the HTTP handlers with a stubbed Cloudflare DoH `fetch`
-  - `lib.test.js` -- caching, rate limiting and formatting helpers in `api/src/lib/`
-- **Manual Testing**: Also test domain lookup functionality after making UI changes
+  - `mailChecks.test.js`, `rdap.test.js`, `lib.test.js` -- the modules in `api/src/lib/`
+  - Tests must not touch the network: stub `global.fetch`, or use `_internal.setQueryFn()` for the recursive resolver.
+- **Manual Testing**: Also test the UI after making frontend changes
   1. Start the application: `swa start . --api-location api --port 4280`
   2. Open http://localhost:4280 in browser
-  3. Enter a test domain (e.g., "example.com") in the input field
-  4. Click "Zoek op" button
-  5. Verify DNS records appear in left table and WHOIS data appears in right section
-  6. Verify URL changes to /[domain-name] format
+  3. Enter a test domain (e.g., "example.com") and click "Search"
+  4. Verify the DNS, Registration, Email & Security and Raw WHOIS panels fill in
+  5. Verify the URL changes to /[hostname] and that the browser back button restores the previous lookup
 - **API Testing**: Use curl to test endpoints directly:
-  - `curl "http://localhost:4280/api/dns?domain=example.com"` -- returns JSON (takes ~1 second)
-  - `curl "http://localhost:4280/api/whois?domain=example.com"` -- returns plain text (takes ~0.5 seconds)
-  - `curl "http://localhost:4280/api/dns?domain=example.com&debug=dnssec"` -- DNSSEC chain trace; only served when the `ENABLE_DNSSEC_DEBUG=true` app setting is set
-  - Requests are rate limited per client IP (per Functions instance): 30 DNS units/min (recursive lookups cost 3) and 20 WHOIS lookups/min
+  - `curl "http://localhost:4280/api/dns?domain=example.com"` -- structured DNS JSON
+  - `curl "http://localhost:4280/api/checks?domain=example.com"` -- email & security checks JSON
+  - `curl "http://localhost:4280/api/rdap?domain=example.com"` -- RDAP registration summary JSON
+  - `curl "http://localhost:4280/api/whois?domain=example.com"` -- raw WHOIS plain text
 
 ### Validation
-- **Always validate changes manually** using the testing steps above
-- **Always test complete user workflow**: Enter domain → Click search → Verify results display
+- Run `cd api && npm test` after every API change
+- Always test the complete user workflow for UI changes: Enter domain → Search → Verify all panels
 - No linting tools are configured
-- CI validation happens automatically via Azure Static Web Apps deployment on push to main
+- CI (`.github/workflows/azure-static-web-apps-wonderful-mushroom-087463503.yml`) runs the tests, then deploys on push to main and creates a staging site per pull request
 
 ## Repository Structure
 
 ### Key Files and Locations
 - **Frontend**: `index.html` -- Single HTML file containing all frontend code (HTML, CSS, JavaScript)
-- **Backend API**: `api/src/functions/lookup.js` -- Contains both DNS and WHOIS API endpoints
-- **Configuration**: 
+- **HTTP endpoints**: `api/src/functions/lookup.js` -- registers `dns`, `checks`, `rdap` and `whois`
+- **Recursive resolver**: `api/src/functions/recursiveResolver.js` (iterative resolution from the root, caching) and `api/src/functions/dnssec.js` (DNSSEC chain validation; holds the root trust anchors)
+- **Libraries** (`api/src/lib/`):
+  - `dnsClient.js` -- Cloudflare DoH or recursive backend, both returning DoH-shaped JSON
+  - `dnsFormat.js` -- input parsing (`parseHostname`), record conversion, TXT/CAA parsing
+  - `enrich.js` -- PTR and Team Cymru ASN annotations for A/AAAA records
+  - `mailChecks.js` -- SPF, DMARC, MTA-STS, TLS-RPT, CAA and MX evaluators
+  - `rdap.js` -- IANA bootstrap lookup and RDAP domain summary
+  - `rateLimit.js`, `ttlCache.js` -- per-IP rate limiting and the bounded LRU/TTL cache
+- **Configuration**:
   - `api/package.json` -- API dependencies and npm scripts
   - `api/host.json` -- Azure Functions host configuration
-  - `staticwebapp.config.json` -- Static Web App routing configuration
+  - `staticwebapp.config.json` -- Static Web App routing configuration (SPA fallback to index.html)
   - `swa-cli.config.json` -- SWA CLI configuration (minimal)
-- **CI/CD**: `.github/workflows/azure-static-web-apps-agreeable-plant-0882dd503.yml` -- Azure deployment workflow
 
-### API Functions
-Located in `api/src/functions/lookup.js`:
-- **DNS Function**: Performs multiple DNS queries (A, AAAA, MX, TXT, NS records) for domain and subdomains (www, mail)
-- **WHOIS Function**: Retrieves WHOIS information using the 'whoiser' npm package
-- Both functions use anonymous authentication and accept domain parameter via query string
-
-## Common Tasks
-
-### Repository Root
-```
-ls -a [repo-root]
-.devcontainer/
-.git/
-.github/
-.gitignore
-.vscode/
-api/
-index.html
-staticwebapp.config.json
-swa-cli.config.json
-```
-
-### API Structure
-```
-ls -a api/
-.
-..
-host.json
-node_modules/
-package.json
-package-lock.json
-src/
-local.settings.json (created after first run)
-```
-
-### Package.json Scripts (API)
-```
-npm run (in api directory)
-Lifecycle scripts included in api@1.0.0:
-  start
-    func start
-  test
-    echo "No tests yet..."
-```
+### API Endpoints
+All take `?domain=<domain or hostname>` and use anonymous authentication.
+- **`/api/dns`** (`&resolver=recursive` optional): `{ query, domain, resolver, dnssec, hosts: [{ role, name, status, records }], mx, txt, ns }`. Roles are `query` (the exact hostname, when it isn't one of the others), `domain`, `www` and `mail`. Records are `{ type, name, ttl (seconds), value, ptr?, asn? }`. Returns 404 `nxdomain` / 502 `servfail` with a `message`.
+- **`/api/checks`** (`&resolver=recursive` optional): `{ domain, checks: [{ id, title, status: pass|warn|fail|info, summary, notes, records }] }` for the registrable domain. DNS only: the MTA-STS policy file is deliberately not fetched (that would be an SSRF vector).
+- **`/api/rdap`**: registrar, dates, status, name servers and DNSSEC from the registry's RDAP service; 404 `unsupported_tld` / `not_found`.
+- **`/api/whois`**: raw WHOIS text via the `whoiser` package.
+- `/api/dns?debug=dnssec` traces recursive DNSSEC validation, only when the `ENABLE_DNSSEC_DEBUG=true` app setting is set.
+- Rate limits per client IP, per Functions instance: dns+checks share 60 units/min (recursive costs 3), rdap and whois 20/min each.
 
 ## Development Notes
 
 ### Important Constraints
-- **Node.js Version**: API requires Node.js 18+ (package.json specifies "engines": {"node": "^18.0"})
+- **Node.js Version**: API requires Node.js 22 (`"engines": {"node": "^22.0"}`, `apiRuntime: node:22`)
 - **No Build Process**: Frontend is vanilla HTML/JS - no compilation or bundling required
+- **Functions discovery**: `api/package.json` `main` is `src/functions/*.js`; shared code belongs in `src/lib/`
 - **No Linting**: No ESLint, Prettier, or other code quality tools configured
 
 ### Making Changes
 - **Frontend Changes**: Edit `index.html` directly - changes are immediately available after refresh
-- **API Changes**: Edit `api/src/functions/lookup.js` - requires restart of `swa start` command
+- **API Changes**: Edit files under `api/src/` - requires restart of `swa start`; add or update tests in `api/test/`
 - **Dependencies**: Add to `api/package.json` then run `npm install` in api directory
 
-### Timing Expectations
-- **Application Startup**: 10-15 seconds (NEVER CANCEL)
-- **DNS API Response**: ~1 second
-- **WHOIS API Response**: ~0.5 seconds
-- **Dependency Installation**: 10-20 seconds
-
 ### Troubleshooting
-- If Functions fail to start, ensure Node.js 18+ is available
+- If Functions fail to start, ensure Node.js 22 is available
 - If API returns errors, check that `npm install` was run in api directory
 - If frontend doesn't load, ensure SWA CLI is running on port 4280
+- A 429 response means the per-IP rate limit was hit; wait for `Retry-After` seconds
 - For runtime errors, check browser console and Functions host output
