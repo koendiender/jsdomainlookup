@@ -1,27 +1,19 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const functions = require('@azure/functions');
-const rdap = require('../src/lib/rdap');
+const rdap = require('../lib/rdap');
 
-// Capture the handlers lookup.js registers instead of starting a Functions host.
-const handlers = {};
-const originalHttp = functions.app.http;
-functions.app.http = (name, opts) => { handlers[name] = opts.handler; };
 delete process.env.ENABLE_DNSSEC_DEBUG;
-require('../src/functions/lookup');
-functions.app.http = originalHttp;
+const handlers = require('../lib/handlers');
 
-const context = { log() {} };
 let ipCounter = 0;
 
 // Each call uses a fresh client IP unless one is given, so the rate limiter
 // doesn't leak between tests.
 function call(name, query, ip = `198.51.100.${++ipCounter}`) {
-  const request = {
-    url: `http://localhost/api/${name}?${new URLSearchParams(query)}`,
-    headers: new Headers({ 'x-forwarded-for': ip }),
-  };
-  return handlers[name](request, context);
+  const request = new Request(`http://localhost/api/${name}?${new URLSearchParams(query)}`, {
+    headers: { 'x-real-ip': ip },
+  });
+  return handlers[name](request);
 }
 
 const TYPE = { A: 1, NS: 2, CNAME: 5, PTR: 12, MX: 15, TXT: 16, AAAA: 28, CAA: 257 };

@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const mc = require('../src/lib/mailChecks');
+const mc = require('../lib/mailChecks');
 
 test('parseTags reads k=v pairs, keeping the first of duplicates', () => {
   const tags = mc.parseTags('v=DMARC1; p=reject ; rua=mailto:a@example.com; p=none');

@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const dnssec = require('../src/functions/dnssec');
-const resolver = require('../src/functions/recursiveResolver');
+const dnssec = require('../lib/dnssec');
+const resolver = require('../lib/recursiveResolver');
 const { buildFakeTree, COM_SERVER, EXAMPLE_SERVER } = require('./helpers/signedZones');
 
 const { _internal } = resolver;

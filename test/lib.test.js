@@ -1,8 +1,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { TtlCache } = require('../src/lib/ttlCache');
-const { RateLimiter, clientKey } = require('../src/lib/rateLimit');
-const fmt = require('../src/lib/dnsFormat');
+const { TtlCache } = require('../lib/ttlCache');
+const { RateLimiter, clientKey } = require('../lib/rateLimit');
+const fmt = require('../lib/dnsFormat');
 
 function fakeClock(start = 1_000_000) {
   const clock = () => clock.t;
@@ -55,12 +55,12 @@ test('RateLimiter rejects a request whose cost exceeds what is left', () => {
   assert.equal(rl.take('ip', 1).allowed, true);
 });
 
-test('clientKey picks the first forwarded address and strips ports', () => {
+test('clientKey prefers X-Real-IP, else the first forwarded address, and strips ports', () => {
   const req = (h) => ({ headers: new Headers(h) });
   assert.equal(clientKey(req({ 'x-forwarded-for': '203.0.113.5:4433, 10.0.0.1' })), '203.0.113.5');
   assert.equal(clientKey(req({ 'x-forwarded-for': '[2001:db8::1]:443' })), '2001:db8::1');
   assert.equal(clientKey(req({ 'x-forwarded-for': '2001:db8::1' })), '2001:db8::1');
-  assert.equal(clientKey(req({ 'x-azure-clientip': '198.51.100.7', 'x-forwarded-for': '1.1.1.1' })), '198.51.100.7');
+  assert.equal(clientKey(req({ 'x-real-ip': '198.51.100.7', 'x-forwarded-for': '1.1.1.1' })), '198.51.100.7');
   assert.equal(clientKey(req({})), 'unknown');
   const rl = new RateLimiter({ limit: 1, windowMs: 1000, clock: fakeClock() });
   rl.take('unknown'); rl.take('unknown');
