@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const rdap = require('../src/lib/rdap');
+const rdap = require('../lib/rdap');
 
 const BOOTSTRAP = {
   services: [

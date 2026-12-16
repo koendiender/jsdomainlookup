@@ -3,7 +3,7 @@
 // pointed at instead of the network.
 
 const crypto = require('crypto');
-const dnssec = require('../../src/functions/dnssec');
+const dnssec = require('../../lib/dnssec');
 
 // Generate a DNSKEY (flags 257 = KSK) and its private key for an algorithm.
 function generateKey(algorithm) {

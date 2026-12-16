@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const dnssec = require('../src/functions/dnssec');
+const dnssec = require('../lib/dnssec');
 const { generateKey, signRRset } = require('./helpers/signedZones');
 
 const A_RRSET = { name: 'example.com', type: 'A', records: ['192.0.2.1', '192.0.2.2'] };
